@@ -112,6 +112,8 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
   - `extrair` inválido.
 
   O mínimo da série não é conferido, porque a série é inválida.
+
+  **Provado em 05/12/2026 (execução 0, por `%run` de um notebook fora do Git folder):** a execução terminou vermelha com `parâmetros inválidos (3):` e as linhas de `serie`, `extrair` e `ano_fim`, nessa ordem, e as células seguintes não rodaram. Pelo `%run`, um widget de lista aceita um valor que não está na lista; quem recusa é a validação. Logo depois, `SHOW CATALOGS LIKE 'juro_real'` voltou **0 linhas**: nada foi criado.
 - **Limite:** se o Banco Central publicar dados anteriores ao mínimo de uma série, o `ano_minimo` muda nesta spec.
 - **Detalhes (S2 e S3, aceitos em 05/12/2026):**
   - o padrão do widget `serie` é a 1ª entrada de `SERIES` (`selic_meta`);
@@ -369,20 +371,19 @@ N falha(s) na conferência da Bronze (pasta: /Volumes/juro_real/bronze/landing/s
   - entrega os comandos que o usuário roda: uma execução e uma segunda, seguida.
 - Quando uma conferência não pega o erro que deveria pegar, ela para e avisa, em vez de ajustar uma à outra.
 - **Artefatos, na ordem:**
-  1. `notebooks/bronze_ingestao.py`, com docstring curta citando as decisões desta spec;
+  1. `notebooks/bronze_ingestao.py`, com uma **célula Markdown** no topo citando as decisões desta spec. Não pode ser uma docstring: em notebook, um texto solto é impresso como saída, e a saída tem de começar em `serie=...` (decidido em 05/12/2026, depois da execução 0);
   2. o `.gitignore` (decidido em 05/12/2026): `.databricks/` (estado local do bundle), `__pycache__/`, `.venv/`, `.ipynb_checkpoints/` e configurações pessoais (`.vscode/`, `.idea/`, `.env`). Os dados moram nos volumes, não no disco;
   3. o `README.md` (fonte e licença, grão da tabela, como rodar do zero, limitações, e a seção "onde a IA errou e como eu descobri", começando vazia);
   4. o `ARQUITETURA.md`.
 
   Um commit por passo.
-- **Como o usuário roda (respondido em 05/12/2026):** com `%run ./bronze_ingestao $serie="..." $ano_inicio="..." $ano_fim="..." $extrair="..."`, de um notebook-runner na mesma pasta do workspace, fora do repositório (ainda sem Job).
+- **Como o usuário roda (respondido em 05/12/2026):** com `%run ./lakehouse-juro-real/notebooks/bronze_ingestao $serie="..." $ano_inicio="..." $ano_fim="..." $extrair="..."`, de um notebook `executar_bronze` na pasta de usuário, **fora do Git folder**, para não virar mudança pendente do repositório (ainda sem Job). O `%run` fica sozinho na célula.
 
 ## Suposições da spec
 
 - As regras marcadas *herdado do modelo* (B1, B3, retry e timeouts do B4, B7 e a correção do B8) não foram rediscutidas para o SGS. Elas valem pela regra de prioridade.
 - A meta Selic e o IPCA de anos fechados não são revisados pela fonte. É uma hipótese, não medida (ver o limite do B7); se for falsa, a C1 avisa.
 - O Auto Loader não relê um arquivo regravado no mesmo caminho (`allowOverwrites = false`, o padrão). Isso vem da regra do CLAUDE.md e não foi medido neste projeto. A 2ª execução seguida com `extrair = sim` prova (critério: 0 linhas gravadas).
-- Um widget de **lista** aceita, via `%run`, um valor fora da lista (`serie="x"`, `extrair="talvez"`), e a validação do B2 é quem recusa. Não foi medido. A execução 0 prova. Se o Databricks recusar antes do código, a execução fica vermelha sem criar nada, mas com a mensagem dele, e o critério do B2 muda.
 
 ## Fica para a spec da Silver
 

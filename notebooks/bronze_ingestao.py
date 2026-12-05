@@ -1,16 +1,18 @@
 # Databricks notebook source
-"""Extração (SGS -> landing) e carga (landing -> Bronze) de UMA série por execução.
-
-Decisões de specs/bronze.md:
-- B1: um notebook; o que muda entre séries mora em SERIES, sem desvio por série.
-- B2: parâmetros validados antes de criar qualquer coisa, todos os problemas de uma vez.
-- B3: catálogo, schema e volumes, nesta ordem.
-- B4: uma fatia por ano; confere o calendário antes de gravar; falha por ano.
-- B5: pré-condição da landing antes da carga, com os dois valores de `extrair`.
-- B6: Auto Loader, 1 linha = 1 registro, sem alterar nenhum valor.
-- B7: um checkpoint por série; a 2ª carga seguida grava 0 linhas.
-- B8: conferências C1 a C6 depois da escrita; qualquer falha deixa a execução vermelha.
-"""
+# MAGIC %md
+# MAGIC Extração (SGS -> landing) e carga (landing -> Bronze) de **uma** série por execução.
+# MAGIC
+# MAGIC Decisões de `specs/bronze.md`:
+# MAGIC - B1: um notebook; o que muda entre séries mora em `SERIES`, sem desvio por série.
+# MAGIC - B2: parâmetros validados antes de criar qualquer coisa, todos os problemas de uma vez.
+# MAGIC - B3: catálogo, schema e volumes, nesta ordem.
+# MAGIC - B4: uma fatia por ano; confere o calendário antes de gravar; falha por ano.
+# MAGIC - B5: pré-condição da landing antes da carga, com os dois valores de `extrair`.
+# MAGIC - B6: Auto Loader, 1 linha = 1 registro, sem alterar nenhum valor.
+# MAGIC - B7: um checkpoint por série; a 2ª carga seguida grava 0 linhas.
+# MAGIC - B8: conferências C1 a C6 depois da escrita; qualquer falha deixa a execução vermelha.
+# MAGIC
+# MAGIC Célula Markdown, e não docstring: em notebook, um texto solto é impresso como saída (execução 0, 05/12/2026).
 
 # COMMAND ----------
 
@@ -106,10 +108,14 @@ print(f"serie={serie} ano_inicio={ano_inicio} ano_fim={ano_fim} extrair={extrair
 # COMMAND ----------
 
 # B3: estrutura que a camada usa, nesta ordem (schema num catálogo inexistente dá NO_SUCH_CATALOG_EXCEPTION).
-spark.sql(f"CREATE CATALOG IF NOT EXISTS {CATALOGO}")
-spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOGO}.{SCHEMA}")
-spark.sql(f"CREATE VOLUME IF NOT EXISTS {CATALOGO}.{SCHEMA}.landing")
-spark.sql(f"CREATE VOLUME IF NOT EXISTS {CATALOGO}.{SCHEMA}.checkpoints")
+# Num laço, para nenhum `spark.sql` ser a última expressão da célula (ela seria exibida como saída).
+for comando in [
+    f"CREATE CATALOG IF NOT EXISTS {CATALOGO}",
+    f"CREATE SCHEMA IF NOT EXISTS {CATALOGO}.{SCHEMA}",
+    f"CREATE VOLUME IF NOT EXISTS {CATALOGO}.{SCHEMA}.landing",
+    f"CREATE VOLUME IF NOT EXISTS {CATALOGO}.{SCHEMA}.checkpoints",
+]:
+    spark.sql(comando)
 
 # COMMAND ----------
 
