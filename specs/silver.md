@@ -45,6 +45,12 @@ O que muda entre as séries fica num dicionário `SERIES`, no topo do notebook:
 
 Os comentários da tabela e das colunas também moram em `SERIES`, com o texto da seção "Contrato". Tudo o que é nome de tabela sai de `CATALOGO` e da série.
 
+**Detalhes de `SERIES` (aceitos em 05/12/2026, vindos da sessão de implementação):**
+- as chaves de cada série são: a coluna da chave, a coluna do valor, a faixa (mínimo e máximo em texto, como `"2.00"` e `"15.00"`), `chave_dia_01` (sim ou não), o comentário da tabela e o comentário de cada coluna;
+- os comentários são copiados literalmente do Contrato;
+- no SQL, uma aspa simples dentro de um comentário é dobrada (`'` → `''`);
+- o widget `serie` é uma lista com padrão `selic_meta`, a 1ª entrada de `SERIES`.
+
 **Vocabulário que se digita na Gold:** `data`, `taxa_aa`, `mes`, `variacao_mensal`, `ingerido_em` e `fora_da_faixa_medida`.
 
 ## Fontes
@@ -102,6 +108,10 @@ Os comentários da tabela e das colunas também moram em `SERIES`, com o texto d
   10. conferências V1 a V5, o `DESCRIBE HISTORY` e o aviso da R4 (SV8 e SV6).
 
   **Motivo:** a regra "pré-condição antes de criar qualquer coisa". Com a estrutura antes da conversão, uma Bronze quebrada na 1ª execução deixaria o schema e uma tabela vazia criados.
+- **Detalhes (aceitos em 05/12/2026):**
+  - a célula Markdown do topo segue o estilo da Bronze (`# MAGIC %md`) e cita SV1 a SV8;
+  - "tabela não existe" usa `spark.catalog.tableExists`. Se a tabela não existe, as outras duas condições não são verificadas. Se existe, "tabela vazia" e "faltam colunas" são verificadas juntas, nessa ordem;
+  - a versão anotada da Bronze é a maior do `DESCRIBE HISTORY` dela. Todas as leituras seguintes (conversão, origem e conferências) usam `VERSION AS OF` dessa versão.
 - **Critério de aceite:** com `serie = x`, a execução para com `parâmetros inválidos (1):`, e `juro_real.silver` não é criado. Com a Bronze apagada, ou com uma violação da G1, da G2 ou da R1 a R3 na 1ª execução, a execução para sem criar o schema `juro_real.silver` nem a tabela.
 
 ### SV3. Tipos e conversão *(decidido em 05/12/2026)*
@@ -119,6 +129,10 @@ Os comentários da tabela e das colunas também moram em `SERIES`, com o texto d
   - `to_date('5/3/2020', 'dd/MM/yyyy')` e `to_date('31/02/2020', 'dd/MM/yyyy')` deram erro `CANNOT_PARSE_TIMESTAMP`;
   - nas 4.383 + 144 linhas reais, a ida e volta difere em **0**.
 - **Critério de aceite:** nenhuma linha muda na ida e volta, e nenhum nulo aparece depois da conversão (0 e 0 nas duas séries em 05/12/2026).
+- **Detalhes (aceitos em 05/12/2026):**
+  - a G1 e a G2 rodam como agregações sobre a Bronze convertida. Isso força a conversão em todas as linhas, e um erro do ANSI sobe como o próprio erro do Spark, sem ser interceptado;
+  - a mensagem da G2 usa os nomes das colunas **da Bronze** (`data` e `valor`), nas duas séries, porque o nulo nasce lá, e o exemplo aponta o `_source_file` da Bronze;
+  - nas mensagens e nos exemplos, a chave sai como `dd/MM/yyyy` (`date_format`), o valor como o texto do DECIMAL, e a marca como `true` ou `false`.
 - **Limites:**
   - um valor com 4 dígitos ou mais antes da vírgula (≥ 1.000) para a execução, porque estoura o DECIMAL(5,2);
   - se a fonte mudar o número de casas, a G1 para a execução, e o tipo é revisto nesta spec.
@@ -129,7 +143,7 @@ Os comentários da tabela e das colunas também moram em `SERIES`, com o texto d
 ### SV4. Contrato: o `CREATE TABLE` *(herdado do CLAUDE.md; nomes decididos em 05/12/2026)*
 - **Regra:** o schema é declarado num `CREATE TABLE IF NOT EXISTS` (nunca o palpite da Bronze), com:
   - todas as colunas `NOT NULL`;
-  - a chave primária declarada: `PRIMARY KEY (data)` na Selic e `PRIMARY KEY (mes)` no IPCA. Ela documenta, e quem impede a duplicata é o `MERGE`;
+  - a chave primária declarada, com nome: `CONSTRAINT selic_meta_pk PRIMARY KEY (data)` na Selic e `CONSTRAINT ipca_pk PRIMARY KEY (mes)` no IPCA (o nome é `<serie>_pk`, a forma medida; decidido em 05/12/2026). Ela documenta, e quem impede a duplicata é o `MERGE`;
   - o Change Data Feed ligado desde a criação: `TBLPROPERTIES (delta.enableChangeDataFeed = true)`;
   - o comentário da tabela e de cada coluna, com o texto da seção "Contrato" abaixo.
 - **Nomes (decidido em 05/12/2026): conceito + unidade.** A unidade fica no nome, e na Gold não há duas colunas `valor` no join. Descartados: `data`/`valor` iguais nas duas (a Gold teria de renomear) e o sufixo `_pct` explícito (nomes longos).
@@ -137,9 +151,9 @@ Os comentários da tabela e das colunas também moram em `SERIES`, com o texto d
 - **Critério de aceite (no catálogo, V4):**
   - os tipos da tabela abaixo, conferidos em `information_schema.columns.full_data_type` (`date`, `decimal(5,2)`, `timestamp`, `boolean`). **Não** em `data_type`, que mostra só `DECIMAL`, sem a precisão: uma V4 por `data_type` deixaria passar um DECIMAL(9,4);
   - `is_nullable = 'NO'` em todas as colunas;
-  - a chave primária em `information_schema.table_constraints` (`constraint_type = 'PRIMARY KEY'`), na coluna da chave em `information_schema.key_column_usage`;
-  - nenhuma coluna sem comentário em `information_schema.columns`;
-  - o comentário da tabela preenchido em `information_schema.tables`.
+  - a chave primária `<serie>_pk` em `information_schema.table_constraints` (`constraint_type = 'PRIMARY KEY'`), na coluna da chave em `information_schema.key_column_usage`;
+  - o comentário de cada coluna em `information_schema.columns`, e o da tabela em `information_schema.tables`, **iguais ao texto de `SERIES`** (decidido em 05/12/2026). Assim, um comentário mudado nesta spec deixa a V4 vermelha até a Silver ser recomeçada, como diz o limite abaixo.
+- **Comparação da origem com o contrato (passo 8, aceito em 05/12/2026):** lê `information_schema.columns` (`full_data_type`, na ordem de `ordinal_position`) e compara com os `dtypes` da origem, na mesma ordem. As duas listas são impressas em maiúsculas, como no exemplo das Mensagens de falha.
 - **Medido em 05/12/2026** (pelo usuário, num notebook à parte, numa tabela inventada `juro_real.medicao.teste` com `DATE NOT NULL`, `DECIMAL(5,2) NOT NULL`, `PRIMARY KEY`, comentários e Change Data Feed, apagada depois; o catálogo foi lido pela CLI, em somente leitura):
   - o Free Edition aceitou o `CREATE TABLE`;
   - `table_constraints` mostrou `teste_pk` / `PRIMARY KEY`, e `key_column_usage` a coluna `data`;
@@ -207,6 +221,13 @@ Comentário da tabela:
 - **R3:** a Gold junta as séries pelo mês, e um IPCA fora do dia 01 não acharia par.
 - **R4:** a coluna `fora_da_faixa_medida`. A execução fica verde, mas imprime `AVISO R4:` com a contagem e até 5 exemplos. **A Gold não filtra**, porque um extremo novo pode ser real. Medido em 05/12/2026 na API (SGS 432, 01/01/2000 a 31/12/2009, 3.653 registros): a meta Selic chegou a **26,50** em 31/05/2003, e ficou acima de 15,00 em 2.392 desses dias.
 - **Motivo:** as faixas, os nulos, as repetições e as datas foram medidos na Bronze (tabela das Fontes). A regra "valor ≥ 0" foi descartada: jogaria fora 12 meses de deflação.
+- **Detalhes (aceitos em 05/12/2026):**
+  - a R1 conta como "repetidas" as **linhas a mais**: linhas − chaves distintas. O exemplo mostra a chave e quantas vezes ela aparece;
+  - pela ordem do notebook, a G2 já barra uma chave nula antes da R1, então a parte "nulas" da R1 dá 0 na prática. Ela é calculada e impressa mesmo assim;
+  - a R2 compara com `current_date()`, com o fuso da sessão em UTC, e o "hoje" da mensagem vem do próprio Spark;
+  - numa série sem `chave_dia_01`, a R3 imprime `não se aplica`, sem consulta;
+  - a faixa aparece nas mensagens com vírgula decimal (`2,00 a 15,00`), e a `fora_da_faixa_medida` usa os mesmos limites de `SERIES`, como literais decimais no SQL;
+  - a linha `R4 fora da faixa medida (...): N` sai sempre, depois do histórico. O `AVISO R4:` sai só quando N > 0, com o plural certo ("1 linha", "N linhas") e até 5 exemplos.
 - **Limites:**
   - a faixa da R4 é revista nesta spec quando aparecer um extremo real, e então a Silver é recomeçada (o `MERGE` só reescreve uma linha cujo valor mudou, e a V2 pega a marca antiga);
   - a R2 usa o dia em UTC. Brasília está 3 horas atrás: das 21h à meia-noite de Brasília, o UTC já está no dia seguinte, e uma data de amanhã no Brasil passa pela R2. Não afeta o projeto hoje, porque a Bronze só carrega anos fechados.
@@ -228,6 +249,9 @@ WHEN NOT MATCHED THEN INSERT *
 - **Esperado, calculado antes do `MERGE`:**
   - inserir = chaves da origem sem par na Silver;
   - atualizar = chaves com par, valor diferente e `ingerido_em` da origem maior.
+- **Detalhes (aceitos em 05/12/2026):**
+  - a origem é um DataFrame registrado como view temporária `origem`, para o `MERGE ... USING origem` ficar igual ao texto acima;
+  - o esperado (inserir e atualizar) sai de um SQL sobre a origem e a tabela, antes do `MERGE`. O feito sai de `num_inserted_rows` e `num_updated_rows` do retorno do `MERGE`.
 - **Um escritor por vez:** um `MERGE` por vez na mesma tabela. As duas séries podem rodar em paralelo, porque são tabelas diferentes.
 - **A mesma Bronze do começo ao fim:** a origem e as conferências leem a mesma versão da Bronze, anotada no início e impressa. Uma carga da Bronze no meio da execução não muda o que a Silver compara.
 - **Critério de aceite:** o 1º `MERGE` insere **4.383** (Selic) e **144** (IPCA) e atualiza 0. O 2º, logo depois, insere 0 e atualiza 0. O 2º **cria uma versão nova** no `DESCRIBE HISTORY`, uma `MERGE` com `numTargetRowsInserted = 0` e `numTargetRowsUpdated = 0`, e o `table_changes` não ganha nenhuma linha. Na Bronze, a 2ª execução não criava versão; aqui cria, e isso é esperado.
@@ -250,10 +274,16 @@ WHEN NOT MATCHED THEN INSERT *
 | V1 | linhas da Bronze = linhas da origem (depois do `row_number`) = linhas da Silver = chaves distintas da Silver | linha perdida ou duplicada; o `row_number` descartando o que a R1 deveria ter barrado |
 | V2 | o multiconjunto `(chave, valor, fora_da_faixa_medida)` da Silver = o da Bronze convertida e marcada de novo, nos dois sentidos: na Silver e não na Bronze dá 0, e na Bronze e não na Silver dá 0 | data que sumiu da Bronze e ficou na Silver (decidido em 05/12/2026: fica vermelha, e não é apagada); revisão que o `MERGE` não aplicou; marca da R4 de uma faixa antiga |
 | V3 | inseridas e atualizadas informadas pelo `MERGE` = as esperadas, calculadas antes (SV7) | a condição de versão aplicando mais ou menos do que devia |
-| V4 | no catálogo: colunas, tipos (por `full_data_type`) e `NOT NULL` iguais ao Contrato; a chave primária declarada; nenhuma coluna sem comentário; o comentário da tabela preenchido | contrato que mudou na spec, mas não na tabela |
+| V4 | no catálogo: colunas, tipos (por `full_data_type`) e `NOT NULL` iguais ao Contrato; a chave primária `<serie>_pk` declarada; o texto do comentário de cada coluna e da tabela igual ao de `SERIES` | contrato que mudou na spec, mas não na tabela (inclusive um comentário) |
 | V5 | a propriedade `delta.enableChangeDataFeed` é `true` | tabela criada sem o registro de mudanças |
 
 - **Depois das conferências:** o `DESCRIBE HISTORY` da tabela (versão, operação e as métricas do `MERGE`), e depois o aviso da R4, se houver.
+- **Detalhes (aceitos em 05/12/2026):**
+  - quando uma conferência falha, o `DESCRIBE HISTORY` e a linha da R4 são impressos **antes** de a falha ser levantada, como na Bronze, para a versão do `MERGE` aparecer também numa execução vermelha;
+  - a V2 usa `EXCEPT ALL` nos dois sentidos, sobre `(chave, valor, fora_da_faixa_medida)`;
+  - numa falha, a mensagem da V4 junta só as partes que falharam, separadas por `;`. Para nomes, tipos, `NOT NULL` e comentários diferentes, que o exemplo não mostra, ela usa `colunas diferentes do Contrato:`, `tipos:`, `NOT NULL:` e `comentário diferente do Contrato:`, cada um com o esperado e o achado;
+  - a V5 lê `delta.enableChangeDataFeed` das `properties` do `DESCRIBE DETAIL`. Se a propriedade não existir, a mensagem diz `não definido` no lugar de `false`;
+  - o `DESCRIBE HISTORY` imprime todas as versões em ordem crescente: versão, operação, `numTargetRowsInserted` e `numTargetRowsUpdated`. Uma versão sem essas métricas (o `CREATE TABLE`) mostra `-`.
 - **Correção de uma falha:** recomeçar a Silver da série. A Silver não tem memória à parte (a memória é a própria tabela), então basta apagar a tabela e rodar de novo:
 ```python
 spark.sql("DROP TABLE IF EXISTS juro_real.silver.<serie>")
@@ -324,6 +354,7 @@ OK: juro_real.silver.selic_meta com 4.383 linhas (01/01/2014 a 31/12/2025); 4.38
   6. conferências (SV8): a tabela já foi escrita, e a correção é a da SV8.
 
   "Nada é criado" vale para a 1ª execução. Numa execução seguinte, o schema e a tabela já existem e não mudam.
+- **A linha final (aceito em 05/12/2026):** o período é o menor e o maior valor da chave **na Silver**, em `dd/MM/yyyy`. As inseridas e as atualizadas são as do `MERGE` desta execução.
 - **Critério de aceite:** a linha `OK: juro_real.silver` aparece uma vez só, como a última linha, e só quando V1 a V5 passam. Numa execução vermelha, nenhuma linha começa com `OK: juro_real.silver`.
 
 ## Mensagens de falha
@@ -372,7 +403,7 @@ N falha(s) na conferência da Silver (juro_real.silver.selic_meta):
   V1 Bronze 4.382, origem 4.382, Silver 4.383, chaves distintas 4.383 (esperado tudo igual)
   V2 na Silver e não na Bronze: 1 (esperado 0), ex.: 31/12/2013 10.00 false; na Bronze e não na Silver: 0 (esperado 0)
   V3 MERGE inseriu 0 e atualizou 4.383; esperado 0 e 0
-  V4 colunas sem comentário: ingerido_em; comentário da tabela: vazio; chave primária: não declarada
+  V4 comentário diferente do Contrato: ingerido_em (esperado 'Quando este valor chegou: ...', achado vazio); comentário da tabela: diferente do Contrato; chave primária selic_meta_pk: não declarada
   V5 delta.enableChangeDataFeed = false (esperado true)
 ```
 
@@ -426,4 +457,4 @@ AVISO R4: 1 linha fora da faixa medida (2,00 a 15,00); ex.: 15/03/2026 15.25
 
 ## Suposições da implementação (a revisar)
 
-(vazia)
+(vazia. As 3 perguntas e as 22 suposições da sessão de implementação, de 05/12/2026, viraram texto desta spec no mesmo dia, aceitas pelo usuário. A pergunta 3 foi respondida ao contrário do que a sessão assumiria (a G2 usa os nomes da Bronze). A S14 e a S18 foram corrigidas: a chave primária tem o nome `<serie>_pk`, e a V4 compara o texto dos comentários.)
