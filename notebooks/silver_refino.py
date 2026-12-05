@@ -308,7 +308,7 @@ origem.createOrReplaceTempView("origem")
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS {CATALOGO}.silver")
 
 _colunas_ddl = ",\n    ".join(f"{n} {t} NOT NULL COMMENT {lit(c)}" for n, t, c in CONTRATO)
-spark.sql(
+_criada = spark.sql(  # guardado numa variável: a última expressão da célula não imprime um DataFrame vazio
     f"""
     CREATE TABLE IF NOT EXISTS {SILVER} (
     {_colunas_ddl},

@@ -117,3 +117,5 @@ Rodam depois de cada escrita, comparando com a landing relida e com o calendári
 | A IA que implementou escreveu o notebook antes de mostrar as perguntas, contra o que o pedido mandava | na leitura da resposta dela |
 | Pôs uma docstring no topo do notebook e um `spark.sql` solto no fim de uma célula. Num notebook, os dois aparecem na saída (o texto cru e `DataFrame[]`) | na saída da execução 0 e da execução 1 |
 | Afirmou que uma célula Markdown não aparece na saída. O `%run` exibe a célula formatada | na saída da execução 4 |
+| Na spec da Silver, mandou escapar a aspa de um comentário dobrando-a (`''`). No Databricks, `'a''b'` vira `ab`: a aspa some em silêncio. O certo é `\'` | numa medição do `SELECT 'a''b'`, feita na leitura do notebook contra a spec, antes de rodar |
+| Repetiu na Silver o erro da Bronze: um `spark.sql(CREATE TABLE ...)` como última expressão de uma célula, que imprime `DataFrame[]` na saída | na saída da 1ª execução da Selic na Silver |
