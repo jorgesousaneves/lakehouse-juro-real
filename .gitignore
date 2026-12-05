@@ -1,0 +1,15 @@
+# Estado local do bundle do Databricks (criado pelo `bundle deploy`)
+.databricks/
+
+# Caches do Python e de notebooks
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Ambiente virtual
+.venv/
+
+# Configurações pessoais
+.vscode/
+.idea/
+.env
