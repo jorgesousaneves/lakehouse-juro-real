@@ -1,6 +1,6 @@
 # Spec da extração e da Bronze: juro real (SGS do Banco Central)
 
-**Situação em 05/12/2026: rascunho.** As decisões D1 a D7 foram tomadas e medidas; a licença foi medida; Rodar de novo e Como a execução termina foram decididos. Ainda está **em aberto**: o texto das mensagens de falha. As regras marcadas como *herdado do modelo* vêm do projeto sísmico do curso (B1 a B8), pela regra de prioridade. Aquele projeto foi apagado em 05/12/2026, então as regras estão escritas por extenso aqui.
+**Situação em 05/12/2026: completa, pronta para a implementação.** As decisões D1 a D7 foram tomadas e medidas; a licença foi medida; Rodar de novo, Como a execução termina e as mensagens de falha foram decididos. As regras marcadas como *herdado do modelo* vêm do projeto sísmico do curso (B1 a B8), pela regra de prioridade. Aquele projeto foi apagado em 05/12/2026, então as regras estão escritas por extenso aqui.
 
 ## Estado inicial e stack
 
@@ -205,7 +205,7 @@ spark.sql("DROP TABLE IF EXISTS juro_real.bronze.<serie>_raw")
 dbutils.fs.rm("/Volumes/juro_real/bronze/checkpoints/sgs/<serie>", True)
 ```
   O `dbutils.fs.rm` pode deixar a pasta vazia visível ao Python. Nesse caso, apague a casca com `os.rmdir`. Esses comandos ficam nesta spec, fora do notebook.
-- **Mensagens:** **em aberto**. Faltam o texto da validação, de cada falha da extração, da pré-condição e de cada conferência.
+- **Mensagens:** estão na seção "Mensagens de falha", depois de Como a execução termina.
 
 ## Rodar de novo
 
@@ -269,8 +269,65 @@ OK: juro_real.bronze.selic_meta_raw com 4.018 linhas de 11 arquivos (2015–2025
   3. **pré-condição (B5):** uma linha por problema; a carga não roda;
   4. **conferências (B8):** uma linha por falha, com o esperado e o achado; a tabela já foi escrita, e a correção é a do B8.
 
-  O texto de cada mensagem está **em aberto** (ver as mensagens no B8).
+  O texto de cada mensagem está na seção "Mensagens de falha", logo abaixo.
 - **Critério de aceite:** a linha `OK:` final aparece uma vez só, como a última linha, e só quando C1 a C6 passam. Numa execução vermelha, nenhuma linha começa com `OK: juro_real.bronze`.
+
+## Mensagens de falha
+
+Decidido em 05/12/2026.
+
+- **Regras:**
+  - cada mensagem diz o esperado e o achado;
+  - nenhum valor esperado é fixo no texto: as séries saem de `SERIES`, os anos saem do período, e as contagens saem do calendário;
+  - cada arquivo é identificado pelo caminho **relativo à landing da série** (`ano=2017/dados.json`), e a pasta completa da série aparece uma vez, no cabeçalho. É uma divergência declarada do modelo, que usava o caminho completo em toda linha;
+  - "até 300 caracteres" é o corpo da resposta cortado.
+- Os valores dos exemplos abaixo são ilustrativos.
+
+**Validação (B2):** uma linha por problema, todos juntos.
+```
+parâmetros inválidos (N):
+  serie inválida: 'x' (esperado: selic_meta ou ipca)
+  ano_inicio inválido: '15' (esperado: 4 dígitos)
+  ano_fim inválido: 'abc' (esperado: 4 dígitos)
+  extrair inválido: 'talvez' (esperado: sim ou nao)
+  ano_inicio 2020 maior que ano_fim 2015
+  ano_fim 2026 não é menor que o ano corrente (2026, UTC)
+  ano_inicio 1999 menor que o mínimo da série selic_meta (2000)
+```
+
+**Extração (B4):** o motivo de cada ano que falhou, e um resumo antes da carga.
+```
+HTTP 404: Value(s) not found                       (qualquer 4xx: até 300 caracteres do corpo)
+falhou 5 vezes; último erro: HTTP 503              (ou <Tipo>: <texto>)
+não respondeu uma lista JSON: <até 300 caracteres>
+esperado 366 registros (calendário), vieram 300; nada gravado
+3 datas repetidas (ex.: 05/03/2020); nada gravado
+2 datas fora de 2020 (ex.: 01/01/2021); nada gravado
+<TipoDoErro>: <mensagem>                           (erro imprevisto)
+
+2 de 11 anos falharam: 2017 (HTTP 404: Value(s) not found), 2020 (esperado 366 registros (calendário), vieram 300; nada gravado)
+```
+
+**Pré-condição (B5):** nesta ordem.
+```
+landing não está pronta para a Bronze (pasta: /Volumes/juro_real/bronze/landing/sgs/selic_meta):
+  landing vazia
+  faltam anos: ano=2017, ano=2020
+  ano=2018/ sem dados.json
+  ano fora do período 2015–2025: ano=2014/dados.json
+  nome inesperado: ano=2016/dados (1).json
+```
+
+**Conferências (B8):** todas juntas, na ordem C1 a C6.
+```
+N falha(s) na conferência da Bronze (pasta: /Volumes/juro_real/bronze/landing/sgs/selic_meta):
+  C1 ano=2017/dados.json: tabela 730 linhas, arquivo 365 registros; 365 na tabela e não no arquivo, 0 no arquivo e não na tabela (esperado 0 e 0)
+  C2 arquivos na tabela 10, na landing 11; faltam: ano=2020/dados.json; sobram: nenhum
+  C3 ano=2017/dados.json: 730 linhas, calendário 365
+  C4 ano=2019/dados.json: 2 linhas com ano nulo ou diferente do ano da data (esperado 0)
+  C5 ano=2021/dados.json: 365 linhas com _rescued_data (esperado 0); exemplo: <até 300 caracteres>
+  C6 ano=2022/dados.json: 1 linha com � em data ou valor (esperado 0)
+```
 
 ## Entrega
 
