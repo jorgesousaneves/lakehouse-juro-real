@@ -113,6 +113,11 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
 
   O mínimo da série não é conferido, porque a série é inválida.
 - **Limite:** se o Banco Central publicar dados anteriores ao mínimo de uma série, o `ano_minimo` muda nesta spec.
+- **Detalhes (S2 e S3, aceitos em 05/12/2026):**
+  - o padrão do widget `serie` é a 1ª entrada de `SERIES` (`selic_meta`);
+  - "4 dígitos" é `[0-9]{4}`, só ASCII;
+  - o ano corrente vem de `datetime.now(timezone.utc)`;
+  - as linhas saem na ordem das Mensagens de falha: o formato primeiro, as relações depois.
 
 ### B3. A estrutura que a camada usa *(herdado do modelo)*
 - **Regra:** depois da validação, nesta ordem:
@@ -122,6 +127,7 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
 
   Criar um schema num catálogo que não existe dá `NO_SUCH_CATALOG_EXCEPTION`, por isso a ordem importa.
 - **Critério de aceite:** depois da 1ª execução, `SHOW VOLUMES IN juro_real.bronze` lista `checkpoints` e `landing`.
+- **Ordem do notebook (S1, aceito em 05/12/2026):** validação (B2), estrutura (B3), extração (B4), pré-condição (B5), carga (B6 e B7), conferências (B8). O "antes de criar qualquer coisa" do B5 vale para a tabela e o checkpoint, porque o catálogo e os volumes já existem pelo B3. Com `extrair = nao` numa landing nova, a execução para em `landing vazia`.
 
 ### B4. Extração: API → landing, quando `extrair = sim` (D1 e regras herdadas)
 - **Regra:** uma fatia por ano, de `ano_inicio` a `ano_fim`, com a janela `01/01/AAAA` a `31/12/AAAA`. O pedido usa `formato=json`.
@@ -140,6 +146,14 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
 - **Motivo (D1, medido em 05/12/2026):** os 22 pedidos de 2015–2025 deram 200, com a contagem exata do calendário. Nenhum ano deu 404, então um 404 num ano fechado quer dizer que a fonte quebrou, e não que o ano está vazio. Isso substitui o `/count ≠ recebidos` do modelo.
 - **Critério de aceite:** com 2015–2025, cada série termina com 11 anos conferidos e 11 arquivos. A 2ª extração seguida continua com 11 arquivos.
 - **Limite:** a regra vale só para ano fechado, garantido pelo B2. Se o Banco Central passar a 432 para só dias úteis, todo ano falha. É o alarme certo, e a mudança começa por esta spec.
+- **Detalhes (S4 a S10, aceitos em 05/12/2026):**
+  - **S4:** "até 5 vezes" quer dizer 5 tentativas no total, com 4 esperas (1, 2, 4 e 8 s). A queda no meio do download é `requests.ConnectionError` ou `ChunkedEncodingError`. A pausa de 1 s fica só entre um ano e o próximo.
+  - **S5:** um 200 que não é uma lista JSON falha o ano, sem retry.
+  - **S6:** um status 2xx ou 3xx diferente de 200 (ex.: 204) é tratado como 4xx: falha na hora, com `HTTP <código>: <corpo>`.
+  - **S7:** uma data fora de `dd/MM/aaaa`, ou um registro sem `data`, falha o ano pela mensagem de erro imprevisto (`<Tipo>: <mensagem>`). Medido: 0 casos em 4.150 registros.
+  - **S8:** "N datas repetidas" conta os registros além da 1ª ocorrência (`len − distintas`), e o exemplo é a 1ª data que se repete.
+  - **S10:** o resumo `N de M anos falharam: ...` é levantado depois de a tabela de anos ser impressa, antes da pré-condição e da carga.
+- **Limite da gravação (S9, aceito em 05/12/2026):** a gravação usa `open(..., "wb")` no caminho do volume, sobrescrevendo, **sem escrita atômica**. Se ela cair no meio, sobra um `dados.json` truncado: a pré-condição deixa passar (o nome está certo), mas a carga ou a C1 e a C3 ficam vermelhas. A correção é rodar de novo com `extrair = sim` e, se a carga já leu o arquivo truncado, recomeçar a camada (B8).
 
 ### B5. Pré-condição da carga (D2)
 - **Regra:** antes de ler `sgs/<serie>/`, têm que existir todas as pastas `ano=AAAA/` de `ano_inicio` a `ano_fim`, cada uma com exatamente um arquivo `dados.json`, e nada mais. A execução para antes de criar ou gravar qualquer coisa, com uma linha por problema, se encontrar:
@@ -152,6 +166,11 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
 - **Motivo:** pela D1, um ano que falha não é gravado. Sem a pré-condição, uma carga com `extrair = nao` leria um buraco.
 - **Critério de aceite:** com 2015–2025, a landing de cada série tem 11 pastas e 11 arquivos.
 - **Limite:** a Bronze fica sempre igual ao período do Job. Para **encolher** o período, é preciso recomeçar a camada, apagando os arquivos de fora, a tabela e o checkpoint. Para **alargar**, basta extrair os anos novos.
+- **Detalhes (S11 e S12, aceitos em 05/12/2026):**
+  - uma landing sem nenhuma entrada, ou uma pasta que não existe, dá só `landing vazia`, sem os outros problemas;
+  - uma entrada que não é uma pasta `ano=AAAA` dá `nome inesperado: <nome>`;
+  - um arquivo diferente de `dados.json` dentro de um ano dá `nome inesperado: ano=AAAA/<nome>`. Se o `dados.json` também não existir, aparece ainda `ano=AAAA/ sem dados.json`;
+  - um ano fora do período dá uma linha por arquivo (`ano=2014/dados.json`), ou `ano=2014/` se a pasta estiver vazia.
 
 ### B6. Carga: landing → Bronze com o Auto Loader (D3, D4 e D5)
 - **Regra:** `format("cloudFiles")` com estas opções:
@@ -175,6 +194,11 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
   - `typeof(data)` = `string`, `typeof(valor)` = `string` e `typeof(ano)` = `int`;
   - com 2015–2025, `selic_meta_raw` tem **4.018** linhas e `ipca_raw` tem **132**.
 - **Limite:** um campo novo na fonte vai para o `_rescued_data` (C5). Se o arquivo deixar de ser uma lista, a C1 falha e esta decisão é revista.
+- **Detalhes (S13 e S14, aceitos em 05/12/2026):**
+  - `toTable` grava com `checkpointLocation` = o checkpoint da série, sem `mergeSchema`;
+  - a ordem das colunas é a que o Auto Loader der;
+  - "nesta execução" usa `spark.catalog.tableExists` para saber o total de antes.
+- **`_source_file` (S21, medido):** na medição do grão, em 05/12/2026, o `_metadata.file_path` saiu como `/Volumes/medicao_tmp/grao/arquivos/landing/ano=2001.json`, ou seja, contém o caminho da landing. O caminho relativo das mensagens é tirado cortando esse prefixo.
 
 ### B7. Idempotência e checkpoint *(herdado do modelo)*
 - **Regra:** um checkpoint por série, derivado de `TOPICO` e da série. Rodar de novo lê só arquivo novo.
@@ -206,6 +230,13 @@ dbutils.fs.rm("/Volumes/juro_real/bronze/checkpoints/sgs/<serie>", True)
 ```
   O `dbutils.fs.rm` pode deixar a pasta vazia visível ao Python. Nesse caso, apague a casca com `os.rmdir`. Esses comandos ficam nesta spec, fora do notebook.
 - **Mensagens:** estão na seção "Mensagens de falha", depois de Como a execução termina.
+- **Detalhes (S15 a S19, aceitos em 05/12/2026):**
+  - **S15:** a C1 relê cada arquivo com `json.loads` do Python, independente do Spark, e compara multiconjuntos `(data, valor)` por arquivo. A tabela é coletada para o driver, o que serve para milhares de linhas. Limite: se uma série diária passar de algumas décadas, revisar.
+  - **S16:** `_source_file` vira caminho relativo cortando o prefixo da landing da série. Se o prefixo não for achado, o caminho inteiro fica e aparece em "sobram" da C2.
+  - **S17:** a C4 compara `cast(ano as string)` com `substring(data, 7, 4)` de forma null-safe: o nulo conta como violação, e nenhum `CAST` de texto para número é feito, para não depender do modo ANSI.
+  - **S18:** a coluna `bate` da tabela ano a ano junta a C1 e a C3 daquele ano. A tabela é impressa sempre; as falhas são levantadas depois do `DESCRIBE HISTORY`, juntas, na ordem C1 a C6.
+  - **S19:** o `DESCRIBE HISTORY` imprime todas as versões, com versão, operação e `numOutputRows`.
+  - **C2 (correção de 05/12/2026):** a C2 lista a landing de novo (os `dados.json` das pastas `ano=AAAA`), e não usa a lista esperada do período. Assim ela não depende da pré-condição.
 
 ## Rodar de novo
 
@@ -219,7 +250,7 @@ Decidido em 05/12/2026. Os números são de **uma série** com o período 2015�
 | A execução anterior falhou na extração | pela D1, os anos que falharam não foram gravados; a carga não começa (a pré-condição do B5 barra) | a nova execução com `extrair = sim` termina com 11 de 11 anos, 4.018 linhas, C1–C6 OK |
 | As conferências falharam depois da escrita | correção do B8: apagar a tabela **e** o checkpoint, e rodar com `extrair = nao` | 4.018 linhas, C1–C6 OK |
 | Checkpoint apagado, tabela mantida (memória do processo apagada) | o Auto Loader relê tudo e duplica | **a C1 fica vermelha**: 8.036 linhas = 2 × 4.018; a correção é a do B8 |
-| Tabela apagada, checkpoint mantido | o Auto Loader acha que já leu tudo, e a tabela volta vazia | **a C2 fica vermelha**: 0 arquivos na tabela, 11 na landing; a correção é a do B8 |
+| Tabela apagada, checkpoint mantido | o Auto Loader acha que já leu tudo, e a tabela volta vazia | **C1, C2 e C3 ficam vermelhas** (S20, corrigido em 05/12/2026): 0 arquivos na tabela e 11 na landing; em cada arquivo, 0 linhas contra os registros do arquivo e do calendário. A correção é a do B8 |
 | Duas execuções ao mesmo tempo | da **mesma** série: impedido pelo `max_concurrent_runs: 1` do Job (à mão, não rode duas); de séries **diferentes**: permitido, porque cada uma tem tabela e checkpoint próprios | `max_concurrent_runs: 1` no bundle; com as duas séries em paralelo, 4.018 + 132 = 4.150 linhas, C1–C6 OK nas duas |
 
 ## Como a execução termina
@@ -339,16 +370,19 @@ N falha(s) na conferência da Bronze (pasta: /Volumes/juro_real/bronze/landing/s
 - Quando uma conferência não pega o erro que deveria pegar, ela para e avisa, em vez de ajustar uma à outra.
 - **Artefatos, na ordem:**
   1. `notebooks/bronze_ingestao.py`, com docstring curta citando as decisões desta spec;
-  2. o `README.md` (fonte e licença, grão da tabela, como rodar do zero, limitações, e a seção "onde a IA errou e como eu descobri", começando vazia);
-  3. o `ARQUITETURA.md`.
+  2. o `.gitignore` (decidido em 05/12/2026): `.databricks/` (estado local do bundle), `__pycache__/`, `.venv/`, `.ipynb_checkpoints/` e configurações pessoais (`.vscode/`, `.idea/`, `.env`). Os dados moram nos volumes, não no disco;
+  3. o `README.md` (fonte e licença, grão da tabela, como rodar do zero, limitações, e a seção "onde a IA errou e como eu descobri", começando vazia);
+  4. o `ARQUITETURA.md`.
 
   Um commit por passo.
+- **Como o usuário roda (respondido em 05/12/2026):** com `%run ./bronze_ingestao $serie="..." $ano_inicio="..." $ano_fim="..." $extrair="..."`, de um notebook-runner na mesma pasta do workspace, fora do repositório (ainda sem Job).
 
 ## Suposições da spec
 
 - As regras marcadas *herdado do modelo* (B1, B3, retry e timeouts do B4, B7 e a correção do B8) não foram rediscutidas para o SGS. Elas valem pela regra de prioridade.
 - A meta Selic e o IPCA de anos fechados não são revisados pela fonte. É uma hipótese, não medida (ver o limite do B7); se for falsa, a C1 avisa.
 - O Auto Loader não relê um arquivo regravado no mesmo caminho (`allowOverwrites = false`, o padrão). Isso vem da regra do CLAUDE.md e não foi medido neste projeto. A 2ª execução seguida com `extrair = sim` prova (critério: 0 linhas gravadas).
+- Um widget de **lista** aceita, via `%run`, um valor fora da lista (`serie="x"`, `extrair="talvez"`), e a validação do B2 é quem recusa. Não foi medido. A execução 0 prova. Se o Databricks recusar antes do código, a execução fica vermelha sem criar nada, mas com a mensagem dele, e o critério do B2 muda.
 
 ## Fica para a spec da Silver
 
@@ -369,4 +403,4 @@ N falha(s) na conferência da Bronze (pasta: /Volumes/juro_real/bronze/landing/s
 
 ## Suposições da implementação (a revisar)
 
-(vazia)
+(vazia. As 21 anotadas em 05/12/2026, S1 a S21, viraram texto do B2 ao B8 e de Rodar de novo no mesmo dia, aceitas pelo usuário. A S20 corrigiu Rodar de novo, e a S21 virou fato medido.)
