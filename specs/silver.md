@@ -1,6 +1,6 @@
 # Spec da Silver: juro real (SGS do Banco Central)
 
-**Situação em 05/12/2026: completa, pronta para a implementação.** As decisões SV1 a SV8 foram tomadas e medidas em 05/12/2026. No mesmo dia, uma revisão corrigiu o texto, mediu no workspace o que era hipótese (a chave primária, o retorno do `MERGE`, o fuso e o ANSI do notebook), pôs a estrutura depois de todas as verificações (a ordem do notebook, na SV2) e tirou o período dos comentários das tabelas. As regras marcadas *herdado do CLAUDE.md* são as práticas da camada Silver, que valem sem rediscussão.
+**Situação em 05/12/2026: implementada e provada no workspace** (execuções 0 a 4, abaixo; notebook `notebooks/silver_refino.py`). As decisões SV1 a SV8 foram tomadas e medidas em 05/12/2026. No mesmo dia, uma revisão corrigiu o texto, mediu no workspace o que era hipótese (a chave primária, o retorno do `MERGE`, o fuso e o ANSI do notebook), pôs a estrutura depois de todas as verificações (a ordem do notebook, na SV2) e tirou o período dos comentários das tabelas. As regras marcadas *herdado do CLAUDE.md* são as práticas da camada Silver, que valem sem rediscussão.
 
 **Revisa a spec da Bronze:** a nota "a chave é `(serie, data)`, e a coluna `serie` é acrescentada pela tradução", em "Fica para a spec da Silver". Pela SV1, são duas tabelas, uma por série. A chave é a data, e não existe a coluna `serie`. O resto daquela seção vale como está.
 
@@ -113,6 +113,7 @@ Os comentários da tabela e das colunas também moram em `SERIES`, com o texto d
   - "tabela não existe" usa `spark.catalog.tableExists`. Se a tabela não existe, as outras duas condições não são verificadas. Se existe, "tabela vazia" e "faltam colunas" são verificadas juntas, nessa ordem;
   - a versão anotada da Bronze é a maior do `DESCRIBE HISTORY` dela, lida logo depois de `tableExists`. "Tabela vazia" e "faltam colunas" já são verificadas nessa versão, e todas as leituras seguintes (conversão, origem e conferências) usam `VERSION AS OF` dela.
 - **Critério de aceite:** com `serie = x`, a execução para com `parâmetros inválidos (1):`, e `juro_real.silver` não é criado. Com a Bronze apagada, ou com uma violação da G1, da G2 ou da R1 a R3 na 1ª execução, a execução para sem criar o schema `juro_real.silver` nem a tabela.
+  **Provado em 05/12/2026 (execução 0, por `%run` de um notebook fora do Git folder):** a execução terminou vermelha com `parâmetros inválidos (1):` e `serie inválida: 'x' (esperado: selic_meta ou ipca)`, e as 9 células seguintes foram puladas. Logo depois, `juro_real.information_schema.schemata` listou só `bronze`, `default` e `information_schema`: o schema `silver` não foi criado.
 
 ### SV3. Tipos e conversão *(decidido em 05/12/2026)*
 - **Regra:**
@@ -162,6 +163,7 @@ Os comentários da tabela e das colunas também moram em `SERIES`, com o texto d
   - `data_type` mostrou `DECIMAL`, e `full_data_type` mostrou `decimal(5,2)`.
 
   Se mesmo assim a execução 1 der erro no `CREATE TABLE`, a IA que implementa não contorna: avisa, e a decisão volta para esta spec.
+- **Provado em 05/12/2026 (execuções 1 e 3, lido no catálogo pela CLI, em somente leitura):** nas duas tabelas, `full_data_type` = `date`, `decimal(5,2)`, `timestamp`, `boolean` (o BOOLEAN e o TIMESTAMP ficaram provados aqui), `is_nullable = NO` nas 4 colunas, `selic_meta_pk` em `data` e `ipca_pk` em `mes`, comentário em todas as colunas e nas duas tabelas. O catálogo respondeu logo depois do `CREATE TABLE`, sem atraso: a V4 passou já na 1ª execução de cada série.
 - **Limite:** o `CREATE TABLE IF NOT EXISTS` não altera uma tabela que já existe. Uma mudança no contrato desta spec pede recomeçar a Silver (V4 fica vermelha até lá).
 
 #### Contrato
@@ -258,6 +260,16 @@ WHEN NOT MATCHED THEN INSERT *
 - **Um escritor por vez:** um `MERGE` por vez na mesma tabela. As duas séries podem rodar em paralelo, porque são tabelas diferentes.
 - **A mesma Bronze do começo ao fim:** a origem e as conferências leem a mesma versão da Bronze, anotada no início e impressa. Uma carga da Bronze no meio da execução não muda o que a Silver compara.
 - **Critério de aceite:** o 1º `MERGE` insere **4.383** (Selic) e **144** (IPCA) e atualiza 0. O 2º, logo depois, insere 0 e atualiza 0. O 2º **cria uma versão nova** no `DESCRIBE HISTORY`, uma `MERGE` com `numTargetRowsInserted = 0` e `numTargetRowsUpdated = 0`, e o `table_changes` não ganha nenhuma linha. Na Bronze, a 2ª execução não criava versão; aqui cria, e isso é esperado.
+  **Provado em 05/12/2026 (Bronze na versão 3 nas duas séries):**
+
+| Execução | Série | Esperado | `MERGE` | `DESCRIBE HISTORY` | `table_changes` | Total |
+|---|---|---|---|---|---|---|
+| 1 | `selic_meta` | 4.383 / 0 | 4.383 / 0 | v0 `CREATE TABLE`, v1 `MERGE` 4.383 / 0 | v1: 4.383 `insert` | 4.383 linhas, 01/01/2014 a 31/12/2025 |
+| 2 | `selic_meta` | 0 / 0 | 0 / 0 | + v2 `MERGE` 0 / 0 | nada novo | 4.383 |
+| 3 | `ipca` | 144 / 0 | 144 / 0 | v0 `CREATE TABLE`, v1 `MERGE` 144 / 0 | v1: 144 `insert` | 144 linhas, 01/01/2014 a 01/12/2025 |
+| 4 | `ipca` | 0 / 0 | 0 / 0 | + v2 `MERGE` 0 / 0 | nada novo | 144 |
+
+  Nas quatro, G1 e G2 com 0, R1 a R4 com 0, e V1 a V5 conferidas. Total da Silver: 4.383 + 144 = **4.527** linhas, igual à Bronze. Lido no catálogo depois da execução 3: o IPCA vai de −0,68 a 1,62, com 12 meses negativos e 0 fora do dia 01; a Selic, de 2,00 a 15,00.
 - **Medido em 05/12/2026** (na mesma tabela inventada da SV4, com o mesmo `MERGE` desta decisão):
   - `spark.sql("MERGE ...").collect()` devolve uma linha com `num_affected_rows`, `num_updated_rows`, `num_deleted_rows` e `num_inserted_rows`;
   - inserir deu 1, 0, 0, 1; repetir sem mudança deu 0, 0, 0, 0; trocar o valor deu 1, 1, 0, 0;
@@ -348,6 +360,7 @@ OK: juro_real.silver.selic_meta com 4.383 linhas (01/01/2014 a 31/12/2025); 4.38
   - no IPCA, a R3 mostra `R3 chave fora do dia 01: 0`;
   - com a R4 acionada, uma linha `AVISO R4:` com a contagem e até 5 exemplos, antes da linha `OK:`;
   - a célula Markdown do notebook aparece formatada no topo da saída, como na Bronze; e o Databricks pode exibir uma linha de resumo para cada variável DataFrame de nível de cima. As duas coisas são aceitas.
+  - medido nas execuções 1 a 4 (05/12/2026), as linhas de resumo são duas, iguais em toda execução, depois do bloco das regras: `origem:pyspark.sql.connect.dataframe.DataFrame = [<chave>: date, <valor>: decimal(5,2) ... 2 more fields]` e `_criada:pyspark.sql.connect.dataframe.DataFrame`. A `_criada` guarda o resultado do `CREATE TABLE`: sem ela, a célula imprimia `DataFrame[]` (visto na execução 1 da Selic, corrigido no código no mesmo dia). As duas ficam aceitas (decidido em 05/12/2026);
   - Nenhum `ingerido_em` é impresso.
 - **Falha**, onde a execução para e fica vermelha:
   1. validação (SV2): nada é criado;
