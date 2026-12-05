@@ -1,6 +1,6 @@
 # Spec da extração e da Bronze: juro real (SGS do Banco Central)
 
-**Situação em 05/12/2026: rascunho.** As decisões D1 a D7 foram tomadas e medidas. Ainda estão **em aberto**: as mensagens de falha, Rodar de novo, Como a execução termina e a licença da fonte. As regras marcadas como *herdado do modelo* vêm do projeto sísmico do curso (B1 a B8), pela regra de prioridade. Aquele projeto foi apagado em 05/12/2026, então as regras estão escritas por extenso aqui.
+**Situação em 05/12/2026: rascunho.** As decisões D1 a D7 foram tomadas e medidas, e a licença foi medida. Ainda estão **em aberto**: as mensagens de falha, Rodar de novo e Como a execução termina. As regras marcadas como *herdado do modelo* vêm do projeto sísmico do curso (B1 a B8), pela regra de prioridade. Aquele projeto foi apagado em 05/12/2026, então as regras estão escritas por extenso aqui.
 
 ## Estado inicial e stack
 
@@ -48,7 +48,10 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
 - **Séries:**
   - 432: meta Selic definida pelo Copom, % ao ano, diária;
   - 433: IPCA, variação % mensal.
-- **Licença:** **em aberto**, a medir na página da fonte. Se a página não disser nada, a spec registra isso.
+- **Licença (medida em 05/12/2026 no portal de dados abertos do Banco Central, `dadosabertos.bcb.gov.br`):**
+  - **432:** Open Data Commons Open Database License (**ODbL**), no conjunto `432-taxa-de-juros---meta-selic-definida-pelo-copom` (https://dadosabertos.bcb.gov.br/dataset/432-taxa-de-juros---meta-selic-definida-pelo-copom).
+  - **433:** **não declarada no portal do BC**. A busca por `433` não acha o IPCA, e nenhum dos 19 conjuntos com "IPCA" no título é a 433. O dado original é do IBGE; o SGS só republica.
+  - A ODbL pede que a fonte seja citada e que uma base derivada publicada use a mesma licença. O repositório não publica dado (o `.gitignore` exclui o que é baixado), e o README cita as duas fontes.
 - **O que a API não tem:** chave, endpoint de contagem, id do registro e campo de atualização.
 - **Registro:** `{"data":"dd/MM/aaaa","valor":"<texto>"}`. Medido em 05/12/2026 nos 4.150 registros de 2015–2025:
   - as chaves são sempre e só `data` e `valor`;
