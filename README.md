@@ -42,17 +42,17 @@ O desenho das camadas e o porquê de cada uma estão no [ARQUITETURA.md](ARQUITE
 | Ano | na pasta (`ano=AAAA/`) | com o ano no nome do arquivo, a coluna `ano` vinha nula, sem erro nem aviso |
 | Chave | não há chave na Bronze: ela promete fidelidade, não unicidade | a chave `(serie, data)` é da Silver |
 | Versão | o Auto Loader não relê um arquivo regravado; uma revisão da fonte deixa a C1 vermelha | o SGS não tem campo de atualização |
-| Escopo | 2015–2025; ano mínimo por série (Selic 2000, IPCA 1980) | a Selic 432 começa em 05/03/1999 (1999 incompleto) |
+| Escopo | 2014–2025; ano mínimo por série (Selic 2000, IPCA 1980) | o IPCA acumulado em 12 meses de jan/2015 precisa do IPCA desde fev/2014; a Selic 432 começa em 05/03/1999 (1999 incompleto) |
 
-## Contagens (05/12/2026)
+## Contagens esperadas (05/12/2026)
 
 | Tabela | Linhas | Arquivos |
 |---|---|---|
-| `selic_meta_raw` | 4.018 (8 × 365 + 3 × 366) | 11 |
-| `ipca_raw` | 132 (11 × 12) | 11 |
-| **Total** | **4.150** | **22** |
+| `selic_meta_raw` | 4.383 (9 × 365 + 3 × 366) | 12 |
+| `ipca_raw` | 144 (12 × 12) | 12 |
+| **Total** | **4.527** | **24** |
 
-As 4.150 linhas batem com a contagem feita direto na API no mesmo dia.
+Período 2014–2025. As contagens de cada ano foram medidas direto na API em 05/12/2026. A Bronze de 2015–2025 (4.150 linhas) foi provada no workspace no mesmo dia; o ano de 2014 entra na próxima execução.
 
 ## Como rodar do zero
 
@@ -67,11 +67,11 @@ A credencial é um token fine-grained do GitHub, só deste repositório, com per
 **2. Notebook de execução.** Na sua pasta de usuário, **fora** do Git folder (para não virar uma mudança pendente do repositório), crie um notebook com computação serverless. Rode uma célula por vez, e cada `%run` sozinho na célula:
 
 ```text
-%run ./lakehouse-juro-real/notebooks/bronze_ingestao $serie="selic_meta" $ano_inicio="2015" $ano_fim="2025" $extrair="sim"
+%run ./lakehouse-juro-real/notebooks/bronze_ingestao $serie="selic_meta" $ano_inicio="2014" $ano_fim="2025" $extrair="sim"
 ```
 
 ```text
-%run ./lakehouse-juro-real/notebooks/bronze_ingestao $serie="ipca" $ano_inicio="2015" $ano_fim="2025" $extrair="sim"
+%run ./lakehouse-juro-real/notebooks/bronze_ingestao $serie="ipca" $ano_inicio="2014" $ano_fim="2025" $extrair="sim"
 ```
 
 O notebook cria o catálogo `juro_real`, o schema `bronze` e os volumes `landing` e `checkpoints`, se ainda não existirem.

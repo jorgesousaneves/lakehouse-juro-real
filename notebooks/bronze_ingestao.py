@@ -46,7 +46,7 @@ CORPO_MAX = 300
 
 # B2: widgets e validação. Nada é criado nem chamado antes de passar por aqui.
 dbutils.widgets.dropdown("serie", next(iter(SERIES)), list(SERIES), "serie")
-dbutils.widgets.text("ano_inicio", "2015", "ano_inicio")
+dbutils.widgets.text("ano_inicio", "2014", "ano_inicio")
 dbutils.widgets.text("ano_fim", "2025", "ano_fim")
 dbutils.widgets.dropdown("extrair", "sim", ["sim", "nao"], "extrair")
 

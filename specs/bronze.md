@@ -1,5 +1,7 @@
 # Spec da extração e da Bronze: juro real (SGS do Banco Central)
 
+**Revisão de 05/12/2026 (vinda da spec da Silver):** o período passa de 2015–2025 para **2014–2025**. A Gold calcula o IPCA acumulado em 12 meses, e o de jan/2015 precisa do IPCA desde fev/2014. Pela regra, a mudança começa por esta camada. Decisões revisadas: B2 (padrão do widget `ano_inicio = 2014`), os critérios de aceite do B4, do B5 e do B6, Rodar de novo e o exemplo de Como a execução termina. As medições e as execuções de 2015–2025 continuam abaixo como fatos datados.
+
 **Situação em 05/12/2026: completa, pronta para a implementação.** As decisões D1 a D7 foram tomadas e medidas; a licença foi medida; Rodar de novo, Como a execução termina e as mensagens de falha foram decididos. As regras marcadas como *herdado do modelo* vêm do projeto sísmico do curso (B1 a B8), pela regra de prioridade. Aquele projeto foi apagado em 05/12/2026, então as regras estão escritas por extenso aqui.
 
 ## Estado inicial e stack
@@ -72,11 +74,11 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
   - a 433 começa em 01/01/1980.
 - **Contagens de referência (medidas em 05/12/2026, um pedido por série e ano, todos HTTP 200):**
 
-| Série | Por ano | 2015–2025 |
-|---|---|---|
-| `selic_meta` | 365; 366 em 2016, 2020 e 2024; de 01/01 a 31/12; datas distintas = contagem | 8 × 365 + 3 × 366 = **4.018** |
-| `ipca` | 12; de 01/01 a 01/12 | 11 × 12 = **132** |
-| Total | | **4.150** |
+| Série | Por ano | 2015–2025 | 2014 (medido depois, no mesmo dia) | **2014–2025 (o período)** |
+|---|---|---|---|---|
+| `selic_meta` | 365; 366 em 2016, 2020 e 2024; de 01/01 a 31/12; datas distintas = contagem | 8 × 365 + 3 × 366 = 4.018 | 365, de 01/01 a 31/12, 365 datas distintas | 9 × 365 + 3 × 366 = **4.383** |
+| `ipca` | 12; de 01/01 a 01/12 | 11 × 12 = 132 | 12, de 01/01 a 01/12 | 12 × 12 = **144** |
+| Total | | 4.150 | 377 | **4.527** |
 
 - **Faixa dos valores, 2015–2025:** Selic de 2,0 a 15,0; IPCA de **−0,68** a 1,62.
 
@@ -100,7 +102,7 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
   - `ano_inicio` é maior ou igual ao `ano_minimo` da série.
 
   A validação **lista todos os problemas de uma vez**, uma linha por problema, e para.
-- **Widgets:** `serie` e `extrair` em lista; os anos em texto, porque a lista de valores cresceria a cada ano. Os padrões do widget são `ano_inicio = 2015`, `ano_fim = 2025` e `extrair = sim`. O Job passa `extrair = nao`.
+- **Widgets:** `serie` e `extrair` em lista; os anos em texto, porque a lista de valores cresceria a cada ano. Os padrões do widget são `ano_inicio = 2014` (revisado em 05/12/2026; antes era 2015), `ano_fim = 2025` e `extrair = sim`. O Job passa `extrair = nao`.
 - **Motivo:**
   - um ano em andamento muda todo dia;
   - um parâmetro errado não pode criar estrutura;
@@ -146,7 +148,7 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
 - **Falha por fatia:** qualquer erro dentro de um ano falha só aquele ano, e os outros seguem. No fim, a execução termina vermelha listando os anos que faltaram, antes da carga.
 - **Com `extrair = nao`:** não chama a API e usa o que já está na landing.
 - **Motivo (D1, medido em 05/12/2026):** os 22 pedidos de 2015–2025 deram 200, com a contagem exata do calendário. Nenhum ano deu 404, então um 404 num ano fechado quer dizer que a fonte quebrou, e não que o ano está vazio. Isso substitui o `/count ≠ recebidos` do modelo.
-- **Critério de aceite:** com 2015–2025, cada série termina com 11 anos conferidos e 11 arquivos. A 2ª extração seguida continua com 11 arquivos.
+- **Critério de aceite:** com 2014–2025, cada série termina com 12 anos conferidos e 12 arquivos. A 2ª extração seguida continua com 12 arquivos.
 - **Limite:** a regra vale só para ano fechado, garantido pelo B2. Se o Banco Central passar a 432 para só dias úteis, todo ano falha. É o alarme certo, e a mudança começa por esta spec.
 - **Detalhes (S4 a S10, aceitos em 05/12/2026):**
   - **S4:** "até 5 vezes" quer dizer 5 tentativas no total, com 4 esperas (1, 2, 4 e 8 s). A queda no meio do download é `requests.ConnectionError` ou `ChunkedEncodingError`. A pausa de 1 s fica só entre um ano e o próximo.
@@ -162,17 +164,17 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
   - um ano faltando;
   - uma pasta vazia;
   - um nome fora do padrão;
-  - um ano fora do período (ex.: `ano=2014/`).
+  - um ano fora do período (ex.: `ano=2013/`).
 
   A pré-condição roda com os dois valores de `extrair`, depois da extração e antes da carga.
 - **Motivo:** pela D1, um ano que falha não é gravado. Sem a pré-condição, uma carga com `extrair = nao` leria um buraco.
-- **Critério de aceite:** com 2015–2025, a landing de cada série tem 11 pastas e 11 arquivos.
+- **Critério de aceite:** com 2014–2025, a landing de cada série tem 12 pastas e 12 arquivos.
 - **Limite:** a Bronze fica sempre igual ao período do Job. Para **encolher** o período, é preciso recomeçar a camada, apagando os arquivos de fora, a tabela e o checkpoint. Para **alargar**, basta extrair os anos novos.
 - **Detalhes (S11 e S12, aceitos em 05/12/2026):**
   - uma landing sem nenhuma entrada, ou uma pasta que não existe, dá só `landing vazia`, sem os outros problemas;
   - uma entrada que não é uma pasta `ano=AAAA` dá `nome inesperado: <nome>`;
   - um arquivo diferente de `dados.json` dentro de um ano dá `nome inesperado: ano=AAAA/<nome>`. Se o `dados.json` também não existir, aparece ainda `ano=AAAA/ sem dados.json`;
-  - um ano fora do período dá uma linha por arquivo (`ano=2014/dados.json`), ou `ano=2014/` se a pasta estiver vazia.
+  - um ano fora do período dá uma linha por arquivo (`ano=2013/dados.json`), ou `ano=2013/` se a pasta estiver vazia.
 
 ### B6. Carga: landing → Bronze com o Auto Loader (D3, D4 e D5)
 - **Regra:** `format("cloudFiles")` com estas opções:
@@ -194,7 +196,8 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
   - **D4:** com o ano no nome do arquivo, o `partitionColumns` deu `ano` **nulo nas 5 linhas, sem erro nem aviso**. Com o ano na pasta, deu 2001 e 2002 como `int`.
 - **Critério de aceite:**
   - `typeof(data)` = `string`, `typeof(valor)` = `string` e `typeof(ano)` = `int`;
-  - com 2015–2025, `selic_meta_raw` tem **4.018** linhas e `ipca_raw` tem **132**.
+  - com 2014–2025, `selic_meta_raw` tem **4.383** linhas e `ipca_raw` tem **144** (com 2015–2025 eram 4.018 e 132).
+  - **Alargar o período para 2014** (rodar com `ano_inicio = 2014` e `extrair = sim` sobre a Bronze de 2015–2025): a extração grava 12 arquivos, e a carga lê só o novo `ano=2014/dados.json`. O resultado é `nesta execução 365 linhas; total 4.383` na Selic, e `nesta execução 12 linhas; total 144` no IPCA, com C1 a C6 conferidas em 12 arquivos.
 
   **Execução 1 da Selic (05/12/2026, `extrair = sim`):** 11 de 11 anos, 4.018 registros na extração, `nesta execução 4.018 linhas`, `bate = sim` nos 11 anos, e a linha `OK:` final com C1 a C6 conferidas. Tipos conferidos no mesmo dia: `typeof(data)` = `string`, `typeof(valor)` = `string` e `typeof(ano)` = `int`, numa linha só, com 4.018 linhas. `SHOW VOLUMES IN juro_real.bronze` lista `checkpoints` e `landing`, o que cumpre o critério do B3.
 
@@ -248,18 +251,18 @@ dbutils.fs.rm("/Volumes/juro_real/bronze/checkpoints/sgs/<serie>", True)
 
 ## Rodar de novo
 
-Decidido em 05/12/2026. Os números são de **uma série** com o período 2015–2025: Selic com 11 arquivos e 4.018 linhas; no IPCA, troque por 11 arquivos e 132 linhas.
+Decidido em 05/12/2026. Os números são de **uma série** com o período 2014–2025 (revisado em 05/12/2026): Selic com 12 arquivos e 4.383 linhas; no IPCA, troque por 12 arquivos e 144 linhas.
 
 | Situação | O que acontece | Critério de aceite |
 |---|---|---|
 | Nada mudou, `extrair = nao` | o Auto Loader não acha arquivo novo | 0 linhas gravadas, nenhuma versão nova no `DESCRIBE HISTORY`, C1–C6 OK |
-| Nada mudou, `extrair = sim` (arquivo regravado com o mesmo nome e os mesmos bytes) | os 11 arquivos são regravados; o Auto Loader não relê um caminho que já conhece | 11 arquivos na landing, 0 linhas gravadas, total continua 4.018, C1–C6 OK |
+| Nada mudou, `extrair = sim` (arquivo regravado com o mesmo nome e os mesmos bytes) | os 12 arquivos são regravados; o Auto Loader não relê um caminho que já conhece | 12 arquivos na landing, 0 linhas gravadas, total continua 4.383, C1–C6 OK |
 | A fonte publicou versão nova de um ano (revisão) | a extração regrava o arquivo, e o Auto Loader não relê (limite do B7) | **a C1 fica vermelha** nesse arquivo; depois da correção do B8, C1–C6 OK com o valor novo |
-| A execução anterior falhou na extração | pela D1, os anos que falharam não foram gravados; a carga não começa (a pré-condição do B5 barra) | a nova execução com `extrair = sim` termina com 11 de 11 anos, 4.018 linhas, C1–C6 OK |
-| As conferências falharam depois da escrita | correção do B8: apagar a tabela **e** o checkpoint, e rodar com `extrair = nao` | 4.018 linhas, C1–C6 OK |
-| Checkpoint apagado, tabela mantida (memória do processo apagada) | o Auto Loader relê tudo e duplica | **a C1 fica vermelha**: 8.036 linhas = 2 × 4.018; a correção é a do B8 |
-| Tabela apagada, checkpoint mantido | o Auto Loader acha que já leu tudo, e a tabela volta vazia | **C1, C2 e C3 ficam vermelhas** (S20, corrigido em 05/12/2026): 0 arquivos na tabela e 11 na landing; em cada arquivo, 0 linhas contra os registros do arquivo e do calendário. A correção é a do B8 |
-| Duas execuções ao mesmo tempo | da **mesma** série: impedido pelo `max_concurrent_runs: 1` do Job (à mão, não rode duas); de séries **diferentes**: permitido, porque cada uma tem tabela e checkpoint próprios | `max_concurrent_runs: 1` no bundle; com as duas séries em paralelo, 4.018 + 132 = 4.150 linhas, C1–C6 OK nas duas |
+| A execução anterior falhou na extração | pela D1, os anos que falharam não foram gravados; a carga não começa (a pré-condição do B5 barra) | a nova execução com `extrair = sim` termina com 12 de 12 anos, 4.383 linhas, C1–C6 OK |
+| As conferências falharam depois da escrita | correção do B8: apagar a tabela **e** o checkpoint, e rodar com `extrair = nao` | 4.383 linhas, C1–C6 OK |
+| Checkpoint apagado, tabela mantida (memória do processo apagada) | o Auto Loader relê tudo e duplica | **a C1 fica vermelha**: 8.766 linhas = 2 × 4.383; a correção é a do B8 |
+| Tabela apagada, checkpoint mantido | o Auto Loader acha que já leu tudo, e a tabela volta vazia | **C1, C2 e C3 ficam vermelhas** (S20, corrigido em 05/12/2026): 0 arquivos na tabela e 12 na landing; em cada arquivo, 0 linhas contra os registros do arquivo e do calendário. A correção é a do B8 |
+| Duas execuções ao mesmo tempo | da **mesma** série: impedido pelo `max_concurrent_runs: 1` do Job (à mão, não rode duas); de séries **diferentes**: permitido, porque cada uma tem tabela e checkpoint próprios | `max_concurrent_runs: 1` no bundle; com as duas séries em paralelo, 4.383 + 144 = 4.527 linhas, C1–C6 OK nas duas |
 
 ## Como a execução termina
 
@@ -268,29 +271,29 @@ Decidido em 05/12/2026: a saída segue a estrutura do modelo.
 - **Regra:**
   - o sucesso só aparece depois da escrita e de todas as conferências, com números lidos do banco e milhar com ponto;
   - a falha diz o que se esperava e o que se achou, e termina vermelha.
-- **Sucesso** (1ª execução, `selic_meta`, 2015–2025, `extrair = sim`):
+- **Sucesso** (1ª execução, `selic_meta`, 2014–2025, `extrair = sim`, Bronze vazia):
 ```
-serie=selic_meta ano_inicio=2015 ano_fim=2025 extrair=sim
+serie=selic_meta ano_inicio=2014 ano_fim=2025 extrair=sim
 
 [extração]
 ano   esperado  recebidos  situação
-2015       365        365  gravado
+2014       365        365  gravado
 ...   (uma linha por ano)
 2025       365        365  gravado
-OK: 11 de 11 anos, 4.018 registros, 11 arquivos em /Volumes/juro_real/bronze/landing/sgs/selic_meta/
+OK: 12 de 12 anos, 4.383 registros, 12 arquivos em /Volumes/juro_real/bronze/landing/sgs/selic_meta/
 
 [pré-condição]
-OK: landing pronta: ano=2015 a ano=2025, 11 arquivos dados.json
+OK: landing pronta: ano=2014 a ano=2025, 12 arquivos dados.json
 
 [carga]
-selic_meta_raw: nesta execução 4.018 linhas; total 4.018 linhas
+selic_meta_raw: nesta execução 4.383 linhas; total 4.383 linhas
 
 [conferências]
 ano   calendario  no_arquivo  na_bronze  bate
-2015         365         365        365  sim
+2014         365         365        365  sim
 ...   (uma linha por ano)
 DESCRIBE HISTORY: versão, operação, linhas gravadas
-OK: juro_real.bronze.selic_meta_raw com 4.018 linhas de 11 arquivos (2015–2025); C1 a C6 conferidas
+OK: juro_real.bronze.selic_meta_raw com 4.383 linhas de 12 arquivos (2014–2025); C1 a C6 conferidas
 ```
 - **Números:**
   - "nesta execução" é o total depois da carga menos o total antes (0 se a tabela não existia);
@@ -347,7 +350,7 @@ esperado 366 registros (calendário), vieram 300; nada gravado
 2 datas fora de 2020 (ex.: 01/01/2021); nada gravado
 <TipoDoErro>: <mensagem>                           (erro imprevisto)
 
-2 de 11 anos falharam: 2017 (HTTP 404: Value(s) not found), 2020 (esperado 366 registros (calendário), vieram 300; nada gravado)
+2 de 12 anos falharam: 2017 (HTTP 404: Value(s) not found), 2020 (esperado 366 registros (calendário), vieram 300; nada gravado)
 ```
 
 **Pré-condição (B5):** nesta ordem.
@@ -356,7 +359,7 @@ landing não está pronta para a Bronze (pasta: /Volumes/juro_real/bronze/landin
   landing vazia
   faltam anos: ano=2017, ano=2020
   ano=2018/ sem dados.json
-  ano fora do período 2015–2025: ano=2014/dados.json
+  ano fora do período 2014–2025: ano=2013/dados.json
   nome inesperado: ano=2016/dados (1).json
 ```
 
@@ -364,7 +367,7 @@ landing não está pronta para a Bronze (pasta: /Volumes/juro_real/bronze/landin
 ```
 N falha(s) na conferência da Bronze (pasta: /Volumes/juro_real/bronze/landing/sgs/selic_meta):
   C1 ano=2017/dados.json: tabela 730 linhas, arquivo 365 registros; 365 na tabela e não no arquivo, 0 no arquivo e não na tabela (esperado 0 e 0)
-  C2 arquivos na tabela 10, na landing 11; faltam: ano=2020/dados.json; sobram: nenhum
+  C2 arquivos na tabela 11, na landing 12; faltam: ano=2020/dados.json; sobram: nenhum
   C3 ano=2017/dados.json: 730 linhas, calendário 365
   C4 ano=2019/dados.json: 2 linhas com ano nulo ou diferente do ano da data (esperado 0)
   C5 ano=2021/dados.json: 365 linhas com _rescued_data (esperado 0); exemplo: <até 300 caracteres>
