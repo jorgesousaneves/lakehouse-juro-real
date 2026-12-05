@@ -1,6 +1,6 @@
 # Spec da extração e da Bronze: juro real (SGS do Banco Central)
 
-**Situação em 05/12/2026: rascunho.** As decisões D1 a D7 foram tomadas e medidas, e a licença foi medida. Ainda estão **em aberto**: as mensagens de falha, Rodar de novo e Como a execução termina. As regras marcadas como *herdado do modelo* vêm do projeto sísmico do curso (B1 a B8), pela regra de prioridade. Aquele projeto foi apagado em 05/12/2026, então as regras estão escritas por extenso aqui.
+**Situação em 05/12/2026: rascunho.** As decisões D1 a D7 foram tomadas e medidas; a licença foi medida; Rodar de novo foi decidido (com a C1 comparando o conteúdo). Ainda estão **em aberto**: as mensagens de falha e Como a execução termina. As regras marcadas como *herdado do modelo* vêm do projeto sísmico do curso (B1 a B8), pela regra de prioridade. Aquele projeto foi apagado em 05/12/2026, então as regras estão escritas por extenso aqui.
 
 ## Estado inicial e stack
 
@@ -179,14 +179,15 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
 ### B7. Idempotência e checkpoint *(herdado do modelo)*
 - **Regra:** um checkpoint por série, derivado de `TOPICO` e da série. Rodar de novo lê só arquivo novo.
 - **Critério de aceite:** a 2ª carga seguida grava 0 linhas, e o `DESCRIBE HISTORY` da tabela não ganha versão nova.
-- **Limite (declarado):** o Auto Loader reconhece o arquivo pelo caminho. Se a fonte revisar um ano e a extração regravar `dados.json` no mesmo caminho, a revisão não chega à Bronze. *Hipótese, não medida:* a meta Selic e o IPCA de anos fechados não são revisados.
+- **Limite (declarado, decidido em 05/12/2026: aceitar e vigiar):** o Auto Loader reconhece o arquivo pelo caminho (`cloudFiles.allowOverwrites` fica no padrão, `false`). Se a fonte revisar um ano e a extração regravar `dados.json` no mesmo caminho, a revisão **não entra sozinha** na Bronze. A C1 compara o conteúdo, e não só a contagem, então a execução termina vermelha. A correção é recomeçar a camada (B8). *Hipótese, não medida (a API não guarda histórico):* a meta Selic e o IPCA de anos fechados não são revisados.
+- **Descartadas:** uma versão por extração (`ano=AAAA/extraido=AAAA-MM-DD.json`) reabriria a D2 e as conferências; só declarar o limite deixaria a revisão passar em silêncio.
 
 ### B8. Conferências, depois da escrita (D6)
 - **Regra:** as conferências leem da tabela e comparam com a landing listada e relida de novo e com o calendário calculado, nunca com números fixos. Todas rodam, todas as falhas aparecem juntas, e uma falha deixa a execução vermelha.
 
 | | Conferência | O que pega |
 |---|---|---|
-| C1 | em cada arquivo, as linhas na tabela = os registros do arquivo relido da landing | registro perdido na leitura; arquivo lido duas vezes (daria o dobro) |
+| C1 | em cada arquivo, as linhas `(data, valor)` na tabela = os registros do arquivo relido da landing, em número e em conteúdo, contando repetições: o que está na tabela e não no arquivo dá 0, e o que está no arquivo e não na tabela dá 0 | registro perdido na leitura; arquivo lido duas vezes (daria o dobro); revisão da fonte que chegou à landing mas não à Bronze (B7) |
 | C2 | os arquivos distintos em `_source_file` = os arquivos esperados na landing, sem faltar nem sobrar | arquivo que não entrou |
 | C3 | em cada arquivo, as linhas = os dias do calendário (365 ou 366 na diária, 12 na mensal) | arquivo trocado na landing antes de uma carga com `extrair = nao` |
 | C4 | `ano` sem nulo e igual a `substring(data, 7, 4)` | o nulo silencioso do `partitionColumns`; data fora da janela |
@@ -208,16 +209,18 @@ dbutils.fs.rm("/Volumes/juro_real/bronze/checkpoints/sgs/<serie>", True)
 
 ## Rodar de novo
 
-**Em aberto.** A tabela situação → o que acontece será decidida para estas situações:
+Decidido em 05/12/2026. Os números são de **uma série** com o período 2015–2025: Selic com 11 arquivos e 4.018 linhas; no IPCA, troque por 11 arquivos e 132 linhas.
 
 | Situação | O que acontece | Critério de aceite |
 |---|---|---|
-| nada mudou | a decidir | a decidir |
-| a fonte publicou versão nova de um ano | a decidir (ver o limite do B7) | a decidir |
-| arquivo regravado com o mesmo nome | a decidir | a decidir |
-| a execução anterior falhou no meio | a decidir | a decidir |
-| checkpoint apagado | a decidir | a decidir |
-| duas execuções ao mesmo tempo | a decidir | a decidir |
+| Nada mudou, `extrair = nao` | o Auto Loader não acha arquivo novo | 0 linhas gravadas, nenhuma versão nova no `DESCRIBE HISTORY`, C1–C6 OK |
+| Nada mudou, `extrair = sim` (arquivo regravado com o mesmo nome e os mesmos bytes) | os 11 arquivos são regravados; o Auto Loader não relê um caminho que já conhece | 11 arquivos na landing, 0 linhas gravadas, total continua 4.018, C1–C6 OK |
+| A fonte publicou versão nova de um ano (revisão) | a extração regrava o arquivo, e o Auto Loader não relê (limite do B7) | **a C1 fica vermelha** nesse arquivo; depois da correção do B8, C1–C6 OK com o valor novo |
+| A execução anterior falhou na extração | pela D1, os anos que falharam não foram gravados; a carga não começa (a pré-condição do B5 barra) | a nova execução com `extrair = sim` termina com 11 de 11 anos, 4.018 linhas, C1–C6 OK |
+| As conferências falharam depois da escrita | correção do B8: apagar a tabela **e** o checkpoint, e rodar com `extrair = nao` | 4.018 linhas, C1–C6 OK |
+| Checkpoint apagado, tabela mantida (memória do processo apagada) | o Auto Loader relê tudo e duplica | **a C1 fica vermelha**: 8.036 linhas = 2 × 4.018; a correção é a do B8 |
+| Tabela apagada, checkpoint mantido | o Auto Loader acha que já leu tudo, e a tabela volta vazia | **a C2 fica vermelha**: 0 arquivos na tabela, 11 na landing; a correção é a do B8 |
+| Duas execuções ao mesmo tempo | da **mesma** série: impedido pelo `max_concurrent_runs: 1` do Job (à mão, não rode duas); de séries **diferentes**: permitido, porque cada uma tem tabela e checkpoint próprios | `max_concurrent_runs: 1` no bundle; com as duas séries em paralelo, 4.018 + 132 = 4.150 linhas, C1–C6 OK nas duas |
 
 ## Como a execução termina
 
@@ -243,7 +246,8 @@ dbutils.fs.rm("/Volumes/juro_real/bronze/checkpoints/sgs/<serie>", True)
 ## Suposições da spec
 
 - As regras marcadas *herdado do modelo* (B1, B3, retry e timeouts do B4, B7 e a correção do B8) não foram rediscutidas para o SGS. Elas valem pela regra de prioridade.
-- A meta Selic e o IPCA de anos fechados não são revisados pela fonte. É uma hipótese, não medida (ver o limite do B7).
+- A meta Selic e o IPCA de anos fechados não são revisados pela fonte. É uma hipótese, não medida (ver o limite do B7); se for falsa, a C1 avisa.
+- O Auto Loader não relê um arquivo regravado no mesmo caminho (`allowOverwrites = false`, o padrão). Isso vem da regra do CLAUDE.md e não foi medido neste projeto. A 2ª execução seguida com `extrair = sim` prova (critério: 0 linhas gravadas).
 
 ## Fica para a spec da Silver
 
