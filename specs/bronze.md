@@ -1,0 +1,264 @@
+# Spec da extração e da Bronze: juro real (SGS do Banco Central)
+
+**Situação em 05/12/2026: rascunho.** As decisões D1 a D7 foram tomadas e medidas. Ainda estão **em aberto**: as mensagens de falha, Rodar de novo, Como a execução termina e a licença da fonte. As regras marcadas como *herdado do modelo* vêm do projeto sísmico do curso (B1 a B8), pela regra de prioridade. Aquele projeto foi apagado em 05/12/2026, então as regras estão escritas por extenso aqui.
+
+## Estado inicial e stack
+
+| Item | Estado em 05/12/2026 |
+|---|---|
+| Repositório | `lakehouse-juro-real`, público no GitHub, com um commit ("Initial commit", só o README) |
+| Workspace | Databricks Free Edition, computação serverless. A API do SGS responde de dentro do workspace (medido: 2015 = 365 registros da Selic) |
+| Catálogo | `juro_real` ainda não existe; o notebook cria |
+| Git folder e token do GitHub | ainda não existem; entram com o primeiro notebook |
+
+- **Ferramentas:** notebook Python em formato source, Auto Loader, Delta e Unity Catalog.
+- **Proibido:**
+  - a IA rodar qualquer coisa no workspace real;
+  - arquivo de teste dentro do projeto (testes só com uma spec de testes, em `~/projetos/testes/lakehouse-juro-real/`);
+  - um número fixo nas conferências (os números ficam nesta spec, com a data).
+- **Sem segredo:** o SGS não tem chave de API, então não há secret scope. O requisito 10 do projeto ("chave nunca no repositório") fica atendido por não existir chave.
+
+## Nomes
+
+| Nome | Valor |
+|---|---|
+| Catálogo (declarado uma vez: `CATALOGO`) | `juro_real` |
+| Schema desta camada | `juro_real.bronze` |
+| Volumes | `juro_real.bronze.landing` e `juro_real.bronze.checkpoints` |
+| Tópico (`TOPICO`) | `sgs` |
+| Landing | `/Volumes/juro_real/bronze/landing/sgs/<serie>/ano=AAAA/dados.json` |
+| Checkpoint (um por série) | `/Volumes/juro_real/bronze/checkpoints/sgs/<serie>` |
+| Tabela | `juro_real.bronze.<serie>_raw` (`selic_meta_raw`, `ipca_raw`) |
+| Notebook | `notebooks/bronze_ingestao.py` |
+| Widgets | `serie`, `ano_inicio`, `ano_fim`, `extrair` |
+
+Dicionário `SERIES`, no topo do notebook:
+
+| `serie` | `codigo` | `periodicidade` | `ano_minimo` |
+|---|---|---|---|
+| `selic_meta` | 432 | `diaria` | 2000 |
+| `ipca` | 433 | `mensal` | 1980 |
+
+Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPICO` e da série.
+
+## Fontes
+
+- **API:** Sistema Gerenciador de Séries Temporais (SGS) do Banco Central.
+  `https://api.bcb.gov.br/dados/serie/bcdata.sgs.<codigo>/dados?formato=json&dataInicial=dd/MM/aaaa&dataFinal=dd/MM/aaaa`
+- **Séries:**
+  - 432: meta Selic definida pelo Copom, % ao ano, diária;
+  - 433: IPCA, variação % mensal.
+- **Licença:** **em aberto**, a medir na página da fonte. Se a página não disser nada, a spec registra isso.
+- **O que a API não tem:** chave, endpoint de contagem, id do registro e campo de atualização.
+- **Registro:** `{"data":"dd/MM/aaaa","valor":"<texto>"}`. Medido em 05/12/2026 nos 4.150 registros de 2015–2025:
+  - as chaves são sempre e só `data` e `valor`;
+  - há 0 bytes fora do ASCII;
+  - nenhuma `data` foge do formato `dd/MM/aaaa`, e nenhum `valor` deixa de ser texto numérico.
+- **Respostas medidas (05/12/2026):**
+
+| Pedido | Resposta |
+|---|---|
+| Série diária sem datas, ou janela de mais de 10 anos | HTTP 406 |
+| Janela vazia, inclusive um ano futuro | HTTP 404 `Value(s) not found` (não 204) |
+| Série inexistente | HTTP 404 `A serie nao existe!` |
+| Data invertida ou mal formada | HTTP 400 |
+
+- **Janela:** as datas não têm hora, e as **duas pontas são inclusivas**. O IPCA de 01/01/2025 a 01/01/2026 deu 13 registros, porque a série mensal devolve todo mês que toca a janela. Por isso a janela de um ano é `01/01/AAAA` a `31/12/AAAA`. É uma **exceção declarada** à regra do fim exclusivo, vigiada pela C4.
+- **Início das séries (medido em 05/12/2026):**
+  - a 432 começa em 05/03/1999: 1999 tem 302 registros, e o primeiro ano completo é 2000, com 366;
+  - a 433 começa em 01/01/1980.
+- **Contagens de referência (medidas em 05/12/2026, um pedido por série e ano, todos HTTP 200):**
+
+| Série | Por ano | 2015–2025 |
+|---|---|---|
+| `selic_meta` | 365; 366 em 2016, 2020 e 2024; de 01/01 a 31/12; datas distintas = contagem | 8 × 365 + 3 × 366 = **4.018** |
+| `ipca` | 12; de 01/01 a 01/12 | 11 × 12 = **132** |
+| Total | | **4.150** |
+
+- **Faixa dos valores, 2015–2025:** Selic de 2,0 a 15,0; IPCA de **−0,68** a 1,62.
+
+## Decisões
+
+### B1. Um notebook, com a série como parâmetro *(herdado do modelo)*
+- **Regra:** `bronze_ingestao` faz a extração e a carga de **uma série por execução**. O que muda entre as séries mora em `SERIES`; as funções de extração e de carga são genéricas e recebem a configuração.
+- **Motivo:** o curso. Uma cópia do notebook por série diverge com o tempo.
+- **Critério de aceite:** o notebook não tem nenhum `if serie == ...`. Landing, checkpoint e tabela saem só de `CATALOGO`, `TOPICO` e da série.
+- **Limite:** uma série nova é uma entrada nova em `SERIES`. Um passo que só uma série precisa vira uma chave nova em `SERIES`, nunca um desvio no código.
+
+### B2. Parâmetros validados antes de qualquer coisa (D7)
+- **Regra:** a primeira célula de código lê os widgets e valida, antes de criar qualquer coisa e de chamar a API:
+  - `serie` está em `SERIES`;
+  - `ano_inicio` e `ano_fim` têm 4 dígitos;
+  - `extrair` é `sim` ou `nao`.
+
+  Só quando os dois anos são válidos, ela confere as relações:
+  - `ano_inicio ≤ ano_fim`;
+  - `ano_fim` é menor que o ano corrente em UTC;
+  - `ano_inicio` é maior ou igual ao `ano_minimo` da série.
+
+  A validação **lista todos os problemas de uma vez**, uma linha por problema, e para.
+- **Widgets:** `serie` e `extrair` em lista; os anos em texto, porque a lista de valores cresceria a cada ano. Os padrões do widget são `ano_inicio = 2015`, `ano_fim = 2025` e `extrair = sim`. O Job passa `extrair = nao`.
+- **Motivo:**
+  - um ano em andamento muda todo dia;
+  - um parâmetro errado não pode criar estrutura;
+  - sem o ano mínimo, `ano_inicio = 1999` só falharia na D1, com o catálogo já criado.
+- **Divergência declarada:** o modelo parava no primeiro parâmetro inválido. Aqui são todos de uma vez, como manda o CLAUDE.md. Decidido em 05/12/2026.
+- **Critério de aceite:** com `serie = x`, `ano_inicio = 1999`, `ano_fim = 2030` e `extrair = talvez`, a execução para com **3 linhas**, sem criar nenhum catálogo:
+  - `serie` inválida;
+  - `ano_fim` não é menor que o ano corrente;
+  - `extrair` inválido.
+
+  O mínimo da série não é conferido, porque a série é inválida.
+- **Limite:** se o Banco Central publicar dados anteriores ao mínimo de uma série, o `ano_minimo` muda nesta spec.
+
+### B3. A estrutura que a camada usa *(herdado do modelo)*
+- **Regra:** depois da validação, nesta ordem:
+  1. `CREATE CATALOG IF NOT EXISTS juro_real`;
+  2. `CREATE SCHEMA IF NOT EXISTS juro_real.bronze`;
+  3. `CREATE VOLUME IF NOT EXISTS` para `landing` e para `checkpoints`.
+
+  Criar um schema num catálogo que não existe dá `NO_SUCH_CATALOG_EXCEPTION`, por isso a ordem importa.
+- **Critério de aceite:** depois da 1ª execução, `SHOW VOLUMES IN juro_real.bronze` lista `checkpoints` e `landing`.
+
+### B4. Extração: API → landing, quando `extrair = sim` (D1 e regras herdadas)
+- **Regra:** uma fatia por ano, de `ano_inicio` a `ano_fim`, com a janela `01/01/AAAA` a `31/12/AAAA`. O pedido usa `formato=json`.
+- **Retry *(herdado do modelo)*:**
+  - tenta de novo em 429, 5xx, timeout e erro de conexão, inclusive na queda no meio do download, até 5 vezes, com esperas de 1, 2, 4 e 8 s;
+  - um 4xx (400, 404, 406) falha na hora, mostrando até 300 caracteres do corpo;
+  - o timeout é de 60 s por pedido, e há uma pausa de 1 s entre um ano e o próximo.
+- **Conferência antes de gravar (D1):** o SGS não tem contagem, então o esperado sai do calendário: os dias do ano (365 ou 366) para a série diária, e 12 para a mensal. Um ano **falha sem gravar** se:
+  - responder 404;
+  - a contagem for diferente do esperado;
+  - houver data repetida;
+  - alguma data cair fora do ano pedido.
+- **Gravação:** grava os bytes da resposta, sem reprocessar, em `sgs/<serie>/ano=AAAA/dados.json`. Rodar de novo sobrescreve.
+- **Falha por fatia:** qualquer erro dentro de um ano falha só aquele ano, e os outros seguem. No fim, a execução termina vermelha listando os anos que faltaram, antes da carga.
+- **Com `extrair = nao`:** não chama a API e usa o que já está na landing.
+- **Motivo (D1, medido em 05/12/2026):** os 22 pedidos de 2015–2025 deram 200, com a contagem exata do calendário. Nenhum ano deu 404, então um 404 num ano fechado quer dizer que a fonte quebrou, e não que o ano está vazio. Isso substitui o `/count ≠ recebidos` do modelo.
+- **Critério de aceite:** com 2015–2025, cada série termina com 11 anos conferidos e 11 arquivos. A 2ª extração seguida continua com 11 arquivos.
+- **Limite:** a regra vale só para ano fechado, garantido pelo B2. Se o Banco Central passar a 432 para só dias úteis, todo ano falha. É o alarme certo, e a mudança começa por esta spec.
+
+### B5. Pré-condição da carga (D2)
+- **Regra:** antes de ler `sgs/<serie>/`, têm que existir todas as pastas `ano=AAAA/` de `ano_inicio` a `ano_fim`, cada uma com exatamente um arquivo `dados.json`, e nada mais. A execução para antes de criar ou gravar qualquer coisa, com uma linha por problema, se encontrar:
+  - um ano faltando;
+  - uma pasta vazia;
+  - um nome fora do padrão;
+  - um ano fora do período (ex.: `ano=2014/`).
+
+  A pré-condição roda com os dois valores de `extrair`, depois da extração e antes da carga.
+- **Motivo:** pela D1, um ano que falha não é gravado. Sem a pré-condição, uma carga com `extrair = nao` leria um buraco.
+- **Critério de aceite:** com 2015–2025, a landing de cada série tem 11 pastas e 11 arquivos.
+- **Limite:** a Bronze fica sempre igual ao período do Job. Para **encolher** o período, é preciso recomeçar a camada, apagando os arquivos de fora, a tabela e o checkpoint. Para **alargar**, basta extrair os anos novos.
+
+### B6. Carga: landing → Bronze com o Auto Loader (D3, D4 e D5)
+- **Regra:** `format("cloudFiles")` com estas opções:
+  - `cloudFiles.format = json` e `multiLine = true`;
+  - `encoding = UTF-8` e `cloudFiles.inferColumnTypes = true`;
+  - `cloudFiles.schemaLocation = <checkpoint>/_schema`;
+  - `cloudFiles.partitionColumns = ano` e `pathGlobFilter = dados.json`;
+  - `trigger(availableNow=True)`, com `awaitTermination()` antes de contar.
+- **Grão (D3):** 1 linha = 1 registro. O leitor JSON abre a lista do arquivo em uma linha por item, sem alterar nada. É uma **exceção declarada** à regra "o grão é o da entrega", vigiada pela C1 e pela C3.
+- **Colunas:**
+  - da fonte: `data` e `valor`;
+  - de auditoria: `_ingested_at` (`current_timestamp()`) e `_source_file` (`_metadata.file_path`);
+  - `ano`, da pasta (D4);
+  - `_rescued_data`, do Auto Loader.
+
+  Não há coluna `serie` (D5): a série fica no nome da tabela, e a Silver acrescenta a coluna.
+- **Motivo (medido no workspace em 05/12/2026, num catálogo descartável apagado depois):**
+  - **D3:** dois arquivos inventados, com 3 e 2 itens, mais a Selic 2016 real, deram 3 + 2 + 366 = 371 linhas. `data` e `valor` saíram como `string`, e o `"0012"` foi preservado. A alternativa, ler como texto inteiro, deu 3 linhas (114, 77 e 13.909 caracteres, igual aos bytes); foi descartada porque deixaria para a Silver abrir a lista com `from_json`, que devolve nulo em vez de erro.
+  - **D4:** com o ano no nome do arquivo, o `partitionColumns` deu `ano` **nulo nas 5 linhas, sem erro nem aviso**. Com o ano na pasta, deu 2001 e 2002 como `int`.
+- **Critério de aceite:**
+  - `typeof(data)` = `string`, `typeof(valor)` = `string` e `typeof(ano)` = `int`;
+  - com 2015–2025, `selic_meta_raw` tem **4.018** linhas e `ipca_raw` tem **132**.
+- **Limite:** um campo novo na fonte vai para o `_rescued_data` (C5). Se o arquivo deixar de ser uma lista, a C1 falha e esta decisão é revista.
+
+### B7. Idempotência e checkpoint *(herdado do modelo)*
+- **Regra:** um checkpoint por série, derivado de `TOPICO` e da série. Rodar de novo lê só arquivo novo.
+- **Critério de aceite:** a 2ª carga seguida grava 0 linhas, e o `DESCRIBE HISTORY` da tabela não ganha versão nova.
+- **Limite (declarado):** o Auto Loader reconhece o arquivo pelo caminho. Se a fonte revisar um ano e a extração regravar `dados.json` no mesmo caminho, a revisão não chega à Bronze. *Hipótese, não medida:* a meta Selic e o IPCA de anos fechados não são revisados.
+
+### B8. Conferências, depois da escrita (D6)
+- **Regra:** as conferências leem da tabela e comparam com a landing listada e relida de novo e com o calendário calculado, nunca com números fixos. Todas rodam, todas as falhas aparecem juntas, e uma falha deixa a execução vermelha.
+
+| | Conferência | O que pega |
+|---|---|---|
+| C1 | em cada arquivo, as linhas na tabela = os registros do arquivo relido da landing | registro perdido na leitura; arquivo lido duas vezes (daria o dobro) |
+| C2 | os arquivos distintos em `_source_file` = os arquivos esperados na landing, sem faltar nem sobrar | arquivo que não entrou |
+| C3 | em cada arquivo, as linhas = os dias do calendário (365 ou 366 na diária, 12 na mensal) | arquivo trocado na landing antes de uma carga com `extrair = nao` |
+| C4 | `ano` sem nulo e igual a `substring(data, 7, 4)` | o nulo silencioso do `partitionColumns`; data fora da janela |
+| C5 | `_rescued_data` nulo em todas as linhas | a fonte mudar de formato |
+| C6 | nenhum `�` (U+FFFD) em `data` e `valor` | o encoding quebrar |
+
+- **Motivo:**
+  - a C1 substitui a C1 do modelo (`metadata.count`, que o SGS não tem) e absorve a C3 do modelo;
+  - a C3 vigia a exceção da D3;
+  - a C4 vem da medição da D4;
+  - a C6 segue a regra geral da Bronze, mesmo com 0 bytes fora do ASCII medidos.
+- **Correção de uma falha *(herdado do modelo)*:** recomeçar do zero, apagando a tabela **e** o checkpoint da série, e rodar de novo com `extrair = nao`:
+```python
+spark.sql("DROP TABLE IF EXISTS juro_real.bronze.<serie>_raw")
+dbutils.fs.rm("/Volumes/juro_real/bronze/checkpoints/sgs/<serie>", True)
+```
+  O `dbutils.fs.rm` pode deixar a pasta vazia visível ao Python. Nesse caso, apague a casca com `os.rmdir`. Esses comandos ficam nesta spec, fora do notebook.
+- **Mensagens:** **em aberto**. Faltam o texto da validação, de cada falha da extração, da pré-condição e de cada conferência.
+
+## Rodar de novo
+
+**Em aberto.** A tabela situação → o que acontece será decidida para estas situações:
+
+| Situação | O que acontece | Critério de aceite |
+|---|---|---|
+| nada mudou | a decidir | a decidir |
+| a fonte publicou versão nova de um ano | a decidir (ver o limite do B7) | a decidir |
+| arquivo regravado com o mesmo nome | a decidir | a decidir |
+| a execução anterior falhou no meio | a decidir | a decidir |
+| checkpoint apagado | a decidir | a decidir |
+| duas execuções ao mesmo tempo | a decidir | a decidir |
+
+## Como a execução termina
+
+**Em aberto.** Pela regra geral:
+- o sucesso só aparece depois da escrita e de todas as conferências, com números lidos do banco;
+- a falha diz o que se esperava e o que se achou, e termina vermelha.
+
+## Entrega
+
+- A IA que implementa:
+  - não acrescenta requisito e pergunta se algo estiver ambíguo;
+  - escreve as suposições no fim desta spec;
+  - nunca roda nada no workspace real;
+  - entrega os comandos que o usuário roda: uma execução e uma segunda, seguida.
+- Quando uma conferência não pega o erro que deveria pegar, ela para e avisa, em vez de ajustar uma à outra.
+- **Artefatos, na ordem:**
+  1. `notebooks/bronze_ingestao.py`, com docstring curta citando as decisões desta spec;
+  2. o `README.md` (fonte e licença, grão da tabela, como rodar do zero, limitações, e a seção "onde a IA errou e como eu descobri", começando vazia);
+  3. o `ARQUITETURA.md`.
+
+  Um commit por passo.
+
+## Suposições da spec
+
+- As regras marcadas *herdado do modelo* (B1, B3, retry e timeouts do B4, B7 e a correção do B8) não foram rediscutidas para o SGS. Elas valem pela regra de prioridade.
+- A meta Selic e o IPCA de anos fechados não são revisados pela fonte. É uma hipótese, não medida (ver o limite do B7).
+
+## Fica para a spec da Silver
+
+- A chave é `(serie, data)`, e a coluna `serie` é acrescentada pela tradução (D5).
+- A versão precisa de um critério nosso: o SGS não tem campo de atualização.
+- Conversões:
+  - `data` de `dd/MM/aaaa` para DATE, com o formato declarado;
+  - `valor` de texto para DECIMAL.
+- **O IPCA tem valor negativo** (deflação; mínimo −0,68 em 2015–2025). Uma regra de qualidade "valor ≥ 0" jogaria fora dado bom.
+
+## Fica para a spec do Job (bundle)
+
+- Parâmetros:
+  - `serie` em cada task (`base_parameters`);
+  - `ano_inicio`, `ano_fim` e `extrair` (com `nao`) no Job.
+- As duas bronzes rodam em paralelo.
+- `max_concurrent_runs: 1`.
+
+## Suposições da implementação (a revisar)
+
+(vazia)
