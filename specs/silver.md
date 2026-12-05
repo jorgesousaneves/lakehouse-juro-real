@@ -1,6 +1,6 @@
 # Spec da Silver: juro real (SGS do Banco Central)
 
-**Situação em 05/12/2026: completa, pronta para a implementação.** As decisões SV1 a SV8 foram tomadas e medidas em 05/12/2026. As regras marcadas *herdado do CLAUDE.md* são as práticas da camada Silver, que valem sem rediscussão.
+**Situação em 05/12/2026: completa, pronta para a implementação.** As decisões SV1 a SV8 foram tomadas e medidas em 05/12/2026. No mesmo dia, uma revisão corrigiu o texto, mediu no workspace o que era hipótese (a chave primária, o retorno do `MERGE`, o fuso e o ANSI do notebook), pôs a estrutura depois de todas as verificações (a ordem do notebook, na SV2) e tirou o período dos comentários das tabelas. As regras marcadas *herdado do CLAUDE.md* são as práticas da camada Silver, que valem sem rediscussão.
 
 **Revisa a spec da Bronze:** a nota "a chave é `(serie, data)`, e a coluna `serie` é acrescentada pela tradução", em "Fica para a spec da Silver". Pela SV1, são duas tabelas, uma por série. A chave é a data, e não existe a coluna `serie`. O resto daquela seção vale como está.
 
@@ -12,8 +12,9 @@
 | Colunas da Bronze | `data` STRING, `valor` STRING, `ano` INT, `_rescued_data` STRING, `_ingested_at` TIMESTAMP, `_source_file` STRING; nenhuma com comentário |
 | Schema `juro_real.silver` | ainda não existe (o catálogo tem `bronze`, `default` e `information_schema`); o notebook cria |
 | Restrições no catálogo | 0 linhas em `juro_real.information_schema.table_constraints` |
-| Fuso | o SQL warehouse responde `current_timezone() = Etc/UTC`; o do serverless de notebook não foi medido |
-| Modo ANSI | ligado no SQL warehouse (medido pelos erros da SV2); o do serverless de notebook não foi medido |
+| Fuso | `Etc/UTC` no SQL warehouse (`current_timezone()`) e no serverless de notebook (`spark.sql.session.timeZone`) |
+| Modo ANSI | ligado no SQL warehouse (medido pelos erros da SV3) e no serverless de notebook (`spark.sql.ansi.enabled = true`) |
+| Chave primária | aceita no Free Edition (medição abaixo) |
 
 - **Ferramentas:** notebook Python em formato source, Spark SQL, Delta, Unity Catalog e serverless.
 - **Proibido:**
@@ -82,13 +83,26 @@ Os comentários da tabela e das colunas também moram em `SERIES`, com o texto d
 ### SV2. Validação e estrutura *(herdado do CLAUDE.md)*
 - **Regra:** a primeira célula de código lê o widget `serie` e confere que ele está em `SERIES`. Se não estiver, para com uma linha, antes de criar qualquer coisa.
 - **Configuração da sessão, logo depois:** `spark.sql.ansi.enabled = true` e `spark.sql.session.timeZone = UTC`, explícitos.
-  - **Motivo:** no warehouse, os dois valem por padrão (medido), mas no serverless de notebook não foram medidos. Sem o ANSI, um texto inválido vira nulo em vez de erro.
-- **Pré-condição, antes de criar o schema** (todos os problemas de uma vez):
+  - **Motivo:** medido em 05/12/2026, os dois já valem por padrão no warehouse e no serverless de notebook. O notebook liga os dois mesmo assim, para não depender de um padrão que pode mudar: sem o ANSI, um texto inválido vira nulo em vez de erro.
+- **Pré-condição** (todos os problemas de uma vez):
   - a tabela da Bronze existe;
   - ela tem pelo menos 1 linha;
   - ela tem as colunas `data`, `valor`, `_ingested_at` e `_source_file`.
-- **Estrutura:** `CREATE SCHEMA IF NOT EXISTS juro_real.silver`, e depois o `CREATE TABLE IF NOT EXISTS` do contrato (SV4).
-- **Critério de aceite:** com `serie = x`, a execução para com `parâmetros inválidos (1):`, e `juro_real.silver` não é criado. Com a Bronze apagada, para na pré-condição, sem criar a tabela da Silver.
+- **Estrutura:** `CREATE SCHEMA IF NOT EXISTS juro_real.silver`, e depois o `CREATE TABLE IF NOT EXISTS` do contrato (SV4). Ela só é criada depois de todas as verificações sobre a Bronze (ver a ordem abaixo).
+- **Ordem do notebook (decidida em 05/12/2026): verificar tudo, e só depois criar.**
+  1. validação do widget (SV2);
+  2. configuração da sessão (SV2);
+  3. pré-condição da Bronze (SV2), e a versão da Bronze anotada (SV7);
+  4. conversão e guardas G1 e G2 (SV3);
+  5. regras R1 a R3 (SV6);
+  6. origem com o `row_number` (SV7);
+  7. estrutura: schema e tabela (SV2 e SV4);
+  8. a origem confere com o contrato da tabela (SV4);
+  9. o esperado do `MERGE`, e o `MERGE` (SV7);
+  10. conferências V1 a V5, o `DESCRIBE HISTORY` e o aviso da R4 (SV8 e SV6).
+
+  **Motivo:** a regra "pré-condição antes de criar qualquer coisa". Com a estrutura antes da conversão, uma Bronze quebrada na 1ª execução deixaria o schema e uma tabela vazia criados.
+- **Critério de aceite:** com `serie = x`, a execução para com `parâmetros inválidos (1):`, e `juro_real.silver` não é criado. Com a Bronze apagada, ou com uma violação da G1, da G2 ou da R1 a R3 na 1ª execução, a execução para sem criar o schema `juro_real.silver` nem a tabela.
 
 ### SV3. Tipos e conversão *(decidido em 05/12/2026)*
 - **Regra:**
@@ -120,12 +134,19 @@ Os comentários da tabela e das colunas também moram em `SERIES`, com o texto d
   - o comentário da tabela e de cada coluna, com o texto da seção "Contrato" abaixo.
 - **Nomes (decidido em 05/12/2026): conceito + unidade.** A unidade fica no nome, e na Gold não há duas colunas `valor` no join. Descartados: `data`/`valor` iguais nas duas (a Gold teria de renomear) e o sufixo `_pct` explícito (nomes longos).
 - **A origem confere com o contrato:** antes do `MERGE`, as colunas e os tipos da origem são comparados com as colunas da própria tabela, lidas do catálogo. Uma diferença para a execução e lista as duas listas.
-- **Critério de aceite (no catálogo, V4):** os tipos da tabela abaixo; `is_nullable = 'NO'` em todas as colunas; a chave primária em `information_schema.table_constraints`; nenhuma coluna sem comentário em `information_schema.columns`; e o comentário da tabela preenchido em `information_schema.tables`.
-- **Hipóteses (não medidas, provadas pela execução 1):**
-  - o Free Edition aceita `PRIMARY KEY` em tabela do Unity Catalog;
-  - a restrição aparece em `information_schema.table_constraints`.
+- **Critério de aceite (no catálogo, V4):**
+  - os tipos da tabela abaixo, conferidos em `information_schema.columns.full_data_type` (`date`, `decimal(5,2)`, `timestamp`, `boolean`). **Não** em `data_type`, que mostra só `DECIMAL`, sem a precisão: uma V4 por `data_type` deixaria passar um DECIMAL(9,4);
+  - `is_nullable = 'NO'` em todas as colunas;
+  - a chave primária em `information_schema.table_constraints` (`constraint_type = 'PRIMARY KEY'`), na coluna da chave em `information_schema.key_column_usage`;
+  - nenhuma coluna sem comentário em `information_schema.columns`;
+  - o comentário da tabela preenchido em `information_schema.tables`.
+- **Medido em 05/12/2026** (pelo usuário, num notebook à parte, numa tabela inventada `juro_real.medicao.teste` com `DATE NOT NULL`, `DECIMAL(5,2) NOT NULL`, `PRIMARY KEY`, comentários e Change Data Feed, apagada depois; o catálogo foi lido pela CLI, em somente leitura):
+  - o Free Edition aceitou o `CREATE TABLE`;
+  - `table_constraints` mostrou `teste_pk` / `PRIMARY KEY`, e `key_column_usage` a coluna `data`;
+  - `is_nullable = NO` nas duas colunas, e os comentários das colunas e da tabela estavam no catálogo;
+  - `data_type` mostrou `DECIMAL`, e `full_data_type` mostrou `decimal(5,2)`.
 
-  Se a execução 1 der erro no `CREATE TABLE`, a IA que implementa não contorna: avisa, e a decisão volta para esta spec.
+  Se mesmo assim a execução 1 der erro no `CREATE TABLE`, a IA que implementa não contorna: avisa, e a decisão volta para esta spec.
 - **Limite:** o `CREATE TABLE IF NOT EXISTS` não altera uma tabela que já existe. Uma mudança no contrato desta spec pede recomeçar a Silver (V4 fica vermelha até lá).
 
 #### Contrato
@@ -133,25 +154,25 @@ Os comentários da tabela e das colunas também moram em `SERIES`, com o texto d
 **`juro_real.silver.selic_meta`**
 
 Comentário da tabela:
-> Meta Selic definida pelo Copom (SGS 432 do Banco Central), uma linha por dia corrido, inclusive fins de semana e feriados (a série repete a meta vigente). Chave: data. Escopo: todas as linhas da Bronze selic_meta_raw, hoje 2014 a 2025. Taxa em % ao ano, como publicada. Não é a Selic efetiva (SGS 11). Para um valor por mês, a Gold decide como agregar. Atualizada por MERGE; o Change Data Feed guarda cada mudança.
+> Meta Selic definida pelo Copom (SGS 432 do Banco Central), uma linha por dia corrido, inclusive fins de semana e feriados (a série repete a meta vigente). Chave: data. Escopo: todas as linhas da Bronze selic_meta_raw; o período é o que a Bronze carregou (consulte min e max de data). Taxa em % ao ano, como publicada. Não é a Selic efetiva (SGS 11). Para um valor por mês, a Gold decide como agregar. Atualizada por MERGE; o Change Data Feed guarda cada mudança.
 
 | Coluna | Tipo | Comentário |
 |---|---|---|
 | `data` | DATE NOT NULL | Dia a que a meta se aplica. Vem de `data` da Bronze (texto dd/MM/aaaa), convertida com o formato declarado. Chave da tabela. |
 | `taxa_aa` | DECIMAL(5,2) NOT NULL | Meta Selic em % ao ano (15.00 = 15% a.a.), com 2 casas como na fonte. Vem de `valor` da Bronze, sem arredondamento (a execução confere a ida e volta para texto). |
-| `ingerido_em` | TIMESTAMP NOT NULL | Quando a Bronze recebeu este valor (`_ingested_at` da Bronze), em UTC. Só muda quando o valor muda. Não é a data de publicação pelo Banco Central. |
+| `ingerido_em` | TIMESTAMP NOT NULL | Quando este valor chegou: o `_ingested_at` da carga da Bronze em que ele apareceu pela primeira vez, em UTC. Uma carga nova da Bronze com o mesmo valor não o muda; só muda quando o valor muda. Não é a data de publicação pelo Banco Central. |
 | `fora_da_faixa_medida` | BOOLEAN NOT NULL | true quando `taxa_aa` está fora da faixa vista em 2014–2025 (2,00 a 15,00, medida em 05/12/2026). É uma marca para alguém olhar, e não um erro: a Gold não filtra. |
 
 **`juro_real.silver.ipca`**
 
 Comentário da tabela:
-> IPCA, variação % mensal (SGS 433 do Banco Central; o dado original é do IBGE), uma linha por mês. Chave: mes. Escopo: todas as linhas da Bronze ipca_raw, hoje jan/2014 a dez/2025. Não é o IPCA acumulado: o acumulado em 12 meses é composto (produto de 1 + variação/100), e é calculado na Gold. Atualizada por MERGE; o Change Data Feed guarda cada mudança.
+> IPCA, variação % mensal (SGS 433 do Banco Central; o dado original é do IBGE), uma linha por mês. Chave: mes. Escopo: todas as linhas da Bronze ipca_raw; o período é o que a Bronze carregou (consulte min e max de mes). Não é o IPCA acumulado: o acumulado em 12 meses é composto (produto de 1 + variação/100), e é calculado na Gold. Atualizada por MERGE; o Change Data Feed guarda cada mudança.
 
 | Coluna | Tipo | Comentário |
 |---|---|---|
 | `mes` | DATE NOT NULL | Mês de referência, como o dia 01 do mês. A fonte publica sempre com dia 01, e a regra R3 garante. Vem de `data` da Bronze (texto dd/MM/aaaa). Chave da tabela. |
 | `variacao_mensal` | DECIMAL(5,2) NOT NULL | Variação do IPCA no mês, em % (0.56 = 0,56%), com 2 casas como na fonte. Pode ser negativa (deflação: 12 meses em 2014–2025). Vem de `valor` da Bronze, sem arredondamento. |
-| `ingerido_em` | TIMESTAMP NOT NULL | Quando a Bronze recebeu este valor (`_ingested_at` da Bronze), em UTC. Só muda quando o valor muda. Não é a data de publicação pelo Banco Central. |
+| `ingerido_em` | TIMESTAMP NOT NULL | Quando este valor chegou: o `_ingested_at` da carga da Bronze em que ele apareceu pela primeira vez, em UTC. Uma carga nova da Bronze com o mesmo valor não o muda; só muda quando o valor muda. Não é a data de publicação pelo Banco Central. |
 | `fora_da_faixa_medida` | BOOLEAN NOT NULL | true quando `variacao_mensal` está fora da faixa vista em 2014–2025 (−0,68 a 1,62, medida em 05/12/2026). É uma marca para alguém olhar, e não um erro: a Gold não filtra. |
 
 **Mapa coluna a coluna (Bronze → Silver):**
@@ -170,7 +191,7 @@ Comentário da tabela:
 - **O que a Silver não faz** (é da Gold): juntar as séries, agregar a Selic por mês, acumular o IPCA e calcular o juro real.
 - **Motivo:** o IPCA acumulado em 12 meses de jan/2015 precisa do IPCA desde fev/2014. Por isso o período da Bronze foi revisado para 2014–2025, e provado no workspace em 05/12/2026: 4.383 + 144 = 4.527 linhas.
 - **Critério de aceite:** linhas na Silver = linhas na Bronze, por série (V1): **4.383** e **144** em 05/12/2026.
-- **Descartadas:** a Gold começar em dez/2015 (121 meses), e só o IPCA desde 2014 (reabriria a D7 e a spec do Job).
+- **Descartadas:** a Gold começar em dez/2015 (121 meses), e só o IPCA desde 2014 (reabriria a D7 da spec da Bronze, a validação do B2, e a spec do Job).
 
 ### SV6. Regras de qualidade *(decidido em 05/12/2026)*
 
@@ -184,11 +205,11 @@ Comentário da tabela:
 - **R1 a R3:** rodam antes do `MERGE` e mostram a contagem e até 5 exemplos. Uma violação deixa a execução vermelha, e nada é gravado.
 - **R1 e a deduplicação (decidido em 05/12/2026):** uma data repetida na Bronze quer dizer uma Bronze quebrada (a C1 dela também ficaria vermelha), então a R1 falha antes do `MERGE`. O `row_number` da SV7 fica, porque é a regra do curso. Hoje ele não descarta nenhuma linha, e a V1 confere isso (linhas da Bronze = linhas da origem).
 - **R3:** a Gold junta as séries pelo mês, e um IPCA fora do dia 01 não acharia par.
-- **R4:** a coluna `fora_da_faixa_medida`. A execução fica verde, mas imprime `AVISO R4:` com a contagem e até 5 exemplos. **A Gold não filtra**, porque um extremo novo pode ser real (a Selic já passou de 15% antes de 2014).
+- **R4:** a coluna `fora_da_faixa_medida`. A execução fica verde, mas imprime `AVISO R4:` com a contagem e até 5 exemplos. **A Gold não filtra**, porque um extremo novo pode ser real. Medido em 05/12/2026 na API (SGS 432, 01/01/2000 a 31/12/2009, 3.653 registros): a meta Selic chegou a **26,50** em 31/05/2003, e ficou acima de 15,00 em 2.392 desses dias.
 - **Motivo:** as faixas, os nulos, as repetições e as datas foram medidos na Bronze (tabela das Fontes). A regra "valor ≥ 0" foi descartada: jogaria fora 12 meses de deflação.
 - **Limites:**
   - a faixa da R4 é revista nesta spec quando aparecer um extremo real, e então a Silver é recomeçada (o `MERGE` só reescreve uma linha cujo valor mudou, e a V2 pega a marca antiga);
-  - a R2 usa o dia em UTC: um dado de hoje no Brasil, entre 21h e 0h, ainda não está no futuro em UTC.
+  - a R2 usa o dia em UTC. Brasília está 3 horas atrás: das 21h à meia-noite de Brasília, o UTC já está no dia seguinte, e uma data de amanhã no Brasil passa pela R2. Não afeta o projeto hoje, porque a Bronze só carrega anos fechados.
 
 ### SV7. Versão: sempre `MERGE` *(decidido em 05/12/2026; exceção declarada)*
 - **Origem:** uma linha por chave, com `row_number() OVER (PARTITION BY <chave> ORDER BY _ingested_at DESC, _source_file DESC, valor DESC) = 1`. O desempate é fixo.
@@ -203,14 +224,20 @@ WHEN MATCHED AND origem.ingerido_em > alvo.ingerido_em
 WHEN NOT MATCHED THEN INSERT *
 ```
   Sem `WHEN NOT MATCHED BY SOURCE`: nenhuma linha é apagada (decidido em 05/12/2026; ver a V2).
-- **Exceção declarada:** a regra do CLAUDE.md não tem a condição `origem.<valor> <> alvo.<valor>`. Aqui tem, porque o SGS não tem campo de atualização, e a revisão é o `_ingested_at`. Depois de recomeçar a Bronze, todas as linhas ganham um `_ingested_at` novo. Sem a condição do valor, as 4.383 linhas seriam marcadas como atualizadas, e o Change Data Feed mostraria mudança onde não houve. Com ela, `ingerido_em` passa a querer dizer "quando a Silver recebeu este valor". A V3 vigia a exceção.
+- **Exceção declarada:** a regra do CLAUDE.md não tem a condição `origem.<valor> <> alvo.<valor>`. Aqui tem, porque o SGS não tem campo de atualização, e a revisão é o `_ingested_at`. Depois de recomeçar a Bronze, todas as linhas ganham um `_ingested_at` novo. Sem a condição do valor, as 4.383 linhas seriam marcadas como atualizadas, e o Change Data Feed mostraria mudança onde não houve. Com ela, `ingerido_em` passa a querer dizer "o `_ingested_at` da carga da Bronze em que este valor apareceu pela primeira vez", como dizem os comentários das colunas. A V3 vigia a exceção.
 - **Esperado, calculado antes do `MERGE`:**
   - inserir = chaves da origem sem par na Silver;
   - atualizar = chaves com par, valor diferente e `ingerido_em` da origem maior.
 - **Um escritor por vez:** um `MERGE` por vez na mesma tabela. As duas séries podem rodar em paralelo, porque são tabelas diferentes.
 - **A mesma Bronze do começo ao fim:** a origem e as conferências leem a mesma versão da Bronze, anotada no início e impressa. Uma carga da Bronze no meio da execução não muda o que a Silver compara.
-- **Critério de aceite:** o 1º `MERGE` insere **4.383** (Selic) e **144** (IPCA) e atualiza 0. O 2º, logo depois, insere 0 e atualiza 0.
-- **Hipótese (não medida, provada pela execução 1):** no Databricks, o `spark.sql("MERGE ...")` devolve uma linha com `num_inserted_rows` e `num_updated_rows`. Se não devolver, a IA que implementa avisa, em vez de trocar a fonte do número.
+- **Critério de aceite:** o 1º `MERGE` insere **4.383** (Selic) e **144** (IPCA) e atualiza 0. O 2º, logo depois, insere 0 e atualiza 0. O 2º **cria uma versão nova** no `DESCRIBE HISTORY`, uma `MERGE` com `numTargetRowsInserted = 0` e `numTargetRowsUpdated = 0`, e o `table_changes` não ganha nenhuma linha. Na Bronze, a 2ª execução não criava versão; aqui cria, e isso é esperado.
+- **Medido em 05/12/2026** (na mesma tabela inventada da SV4, com o mesmo `MERGE` desta decisão):
+  - `spark.sql("MERGE ...").collect()` devolve uma linha com `num_affected_rows`, `num_updated_rows`, `num_deleted_rows` e `num_inserted_rows`;
+  - inserir deu 1, 0, 0, 1; repetir sem mudança deu 0, 0, 0, 0; trocar o valor deu 1, 1, 0, 0;
+  - o `MERGE` sem mudança criou a versão 2, com `numTargetRowsInserted = 0` e `numTargetRowsUpdated = 0`;
+  - o `table_changes` mostrou `insert` na versão 1, `update_preimage` e `update_postimage` na versão 3, e nada da versão 2.
+
+  A V3 usa `num_inserted_rows` e `num_updated_rows`. Se a execução 1 não os devolver, a IA que implementa avisa, em vez de trocar a fonte do número.
 - **Descartadas:**
   - só o `_ingested_at`: depois de recomeçar a Bronze, as 4.383 linhas seriam atualizadas;
   - a hora do arquivo: reabriria a Bronze.
@@ -223,7 +250,7 @@ WHEN NOT MATCHED THEN INSERT *
 | V1 | linhas da Bronze = linhas da origem (depois do `row_number`) = linhas da Silver = chaves distintas da Silver | linha perdida ou duplicada; o `row_number` descartando o que a R1 deveria ter barrado |
 | V2 | o multiconjunto `(chave, valor, fora_da_faixa_medida)` da Silver = o da Bronze convertida e marcada de novo, nos dois sentidos: na Silver e não na Bronze dá 0, e na Bronze e não na Silver dá 0 | data que sumiu da Bronze e ficou na Silver (decidido em 05/12/2026: fica vermelha, e não é apagada); revisão que o `MERGE` não aplicou; marca da R4 de uma faixa antiga |
 | V3 | inseridas e atualizadas informadas pelo `MERGE` = as esperadas, calculadas antes (SV7) | a condição de versão aplicando mais ou menos do que devia |
-| V4 | no catálogo: colunas, tipos e `NOT NULL` iguais ao Contrato; a chave primária declarada; nenhuma coluna sem comentário; o comentário da tabela preenchido | contrato que mudou na spec, mas não na tabela |
+| V4 | no catálogo: colunas, tipos (por `full_data_type`) e `NOT NULL` iguais ao Contrato; a chave primária declarada; nenhuma coluna sem comentário; o comentário da tabela preenchido | contrato que mudou na spec, mas não na tabela |
 | V5 | a propriedade `delta.enableChangeDataFeed` é `true` | tabela criada sem o registro de mudanças |
 
 - **Depois das conferências:** o `DESCRIBE HISTORY` da tabela (versão, operação e as métricas do `MERGE`), e depois o aviso da R4, se houver.
@@ -240,7 +267,7 @@ Os números são da Selic com a Bronze de 2014–2025 (4.383 linhas). No IPCA, t
 
 | Situação | O que acontece | Critério de aceite |
 |---|---|---|
-| Nada mudou | a origem é igual à Silver | `MERGE`: 0 inseridas e 0 atualizadas; total 4.383; V1–V5 OK |
+| Nada mudou | a origem é igual à Silver | `MERGE`: 0 inseridas e 0 atualizadas; total 4.383; uma versão `MERGE` nova no `DESCRIBE HISTORY`, com 0 e 0; nenhuma linha nova no `table_changes`; V1–V5 OK |
 | A Bronze foi recomeçada com os mesmos valores | todo `_ingested_at` é mais novo, mas nenhum valor mudou | 0 inseridas e 0 atualizadas (a exceção da SV7); `ingerido_em` não muda; V1–V5 OK |
 | A fonte revisou um valor (a C1 da Bronze ficou vermelha, e a Bronze foi recomeçada) | aquela chave tem `ingerido_em` mais novo e valor diferente | 0 inseridas e **1 atualizada**; o `table_changes` mostra `update_preimage` e `update_postimage` daquela chave; V1–V5 OK |
 | A Bronze ganhou um ano (por exemplo, 2026) | as chaves novas não têm par | 365 inseridas e 0 atualizadas; total 4.748; a R4 pode avisar |
@@ -283,7 +310,7 @@ OK: juro_real.silver.selic_meta com 4.383 linhas (01/01/2014 a 31/12/2025); 4.38
 ```
 - **O que muda entre execuções, declarado:**
   - a versão da Bronze e as versões e horas do `DESCRIBE HISTORY`;
-  - na 2ª execução seguida, `esperado: 0 inseridas, 0 atualizadas` e `MERGE: 0 inseridas, 0 atualizadas`;
+  - na 2ª execução seguida, `esperado: 0 inseridas, 0 atualizadas` e `MERGE: 0 inseridas, 0 atualizadas`, e o `DESCRIBE HISTORY` mostra uma versão `MERGE` a mais, com 0 e 0 (medido em 05/12/2026: um `MERGE` sem mudança cria versão);
   - no IPCA, a R3 mostra `R3 chave fora do dia 01: 0`;
   - com a R4 acionada, uma linha `AVISO R4:` com a contagem e até 5 exemplos, antes da linha `OK:`;
   - a célula Markdown do notebook aparece formatada no topo da saída, como na Bronze; e o Databricks pode exibir uma linha de resumo para cada variável DataFrame de nível de cima. As duas coisas são aceitas.
@@ -291,10 +318,12 @@ OK: juro_real.silver.selic_meta com 4.383 linhas (01/01/2014 a 31/12/2025); 4.38
 - **Falha**, onde a execução para e fica vermelha:
   1. validação (SV2): nada é criado;
   2. pré-condição (SV2): nada é criado;
-  3. conversão (SV3: erro do ANSI, G1 ou G2): nada é gravado;
-  4. regras (SV6: R1 a R3): nada é gravado;
-  5. contrato (SV4: a origem difere da tabela): nada é gravado;
+  3. conversão (SV3: erro do ANSI, G1 ou G2): nada é criado;
+  4. regras (SV6: R1 a R3): nada é criado;
+  5. contrato (SV4: a origem difere da tabela): a estrutura já existe, mas nada é gravado;
   6. conferências (SV8): a tabela já foi escrita, e a correção é a da SV8.
+
+  "Nada é criado" vale para a 1ª execução. Numa execução seguinte, o schema e a tabela já existem e não mudam.
 - **Critério de aceite:** a linha `OK: juro_real.silver` aparece uma vez só, como a última linha, e só quando V1 a V5 passam. Numa execução vermelha, nenhuma linha começa com `OK: juro_real.silver`.
 
 ## Mensagens de falha
@@ -359,7 +388,7 @@ AVISO R4: 1 linha fora da faixa medida (2,00 a 15,00); ex.: 15/03/2026 15.25
   - escreve as suposições no fim desta spec;
   - nunca roda nada no workspace real;
   - entrega os comandos que o usuário roda: uma execução e uma segunda, seguida, para cada série.
-- Quando uma conferência ou guarda não pega o erro que deveria pegar, ela para e avisa, em vez de ajustar uma à outra. O mesmo vale para as hipóteses da SV4 e da SV7: se a execução 1 as contrariar, a decisão volta para esta spec.
+- Quando uma conferência ou guarda não pega o erro que deveria pegar, ela para e avisa, em vez de ajustar uma à outra. O mesmo vale para as medições da SV4 e da SV7: se a execução 1 as contrariar, a decisão volta para esta spec.
 - **Artefatos, na ordem:**
   1. `notebooks/silver_refino.py`, com uma **célula Markdown** no topo citando as decisões SV1 a SV8 (nunca uma docstring);
   2. a seção da Silver no `README.md`: o grão e a chave de cada tabela, o mapa das colunas, as regras R1 a R4, as conferências V1 a V5, como rodar e recomeçar, e as limitações;
@@ -378,8 +407,7 @@ AVISO R4: 1 linha fora da faixa medida (2,00 a 15,00); ex.: 15/03/2026 15.25
 ## Suposições da spec
 
 - A meta Selic e o IPCA de anos fechados não são revisados pela fonte. É uma hipótese, não medida (a API não guarda histórico). Se for falsa, a C1 da Bronze avisa, e a SV7 aplica a revisão.
-- O Free Edition aceita `PRIMARY KEY` em tabela do Unity Catalog, e o `MERGE` devolve `num_inserted_rows` e `num_updated_rows`. São hipóteses, provadas pela execução 1.
-- O fuso e o ANSI do serverless de notebook não foram medidos; o notebook liga os dois explicitamente.
+- Não há outra. A chave primária, o retorno do `MERGE`, o fuso e o ANSI, antes hipóteses, foram medidos em 05/12/2026 (SV2, SV4 e SV7).
 
 ## Fica para a spec da Gold
 
