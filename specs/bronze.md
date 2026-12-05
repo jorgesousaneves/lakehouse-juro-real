@@ -1,6 +1,6 @@
 # Spec da extração e da Bronze: juro real (SGS do Banco Central)
 
-**Situação em 05/12/2026: rascunho.** As decisões D1 a D7 foram tomadas e medidas; a licença foi medida; Rodar de novo foi decidido (com a C1 comparando o conteúdo). Ainda estão **em aberto**: as mensagens de falha e Como a execução termina. As regras marcadas como *herdado do modelo* vêm do projeto sísmico do curso (B1 a B8), pela regra de prioridade. Aquele projeto foi apagado em 05/12/2026, então as regras estão escritas por extenso aqui.
+**Situação em 05/12/2026: rascunho.** As decisões D1 a D7 foram tomadas e medidas; a licença foi medida; Rodar de novo e Como a execução termina foram decididos. Ainda está **em aberto**: o texto das mensagens de falha. As regras marcadas como *herdado do modelo* vêm do projeto sísmico do curso (B1 a B8), pela regra de prioridade. Aquele projeto foi apagado em 05/12/2026, então as regras estão escritas por extenso aqui.
 
 ## Estado inicial e stack
 
@@ -224,9 +224,53 @@ Decidido em 05/12/2026. Os números são de **uma série** com o período 2015�
 
 ## Como a execução termina
 
-**Em aberto.** Pela regra geral:
-- o sucesso só aparece depois da escrita e de todas as conferências, com números lidos do banco;
-- a falha diz o que se esperava e o que se achou, e termina vermelha.
+Decidido em 05/12/2026: a saída segue a estrutura do modelo.
+
+- **Regra:**
+  - o sucesso só aparece depois da escrita e de todas as conferências, com números lidos do banco e milhar com ponto;
+  - a falha diz o que se esperava e o que se achou, e termina vermelha.
+- **Sucesso** (1ª execução, `selic_meta`, 2015–2025, `extrair = sim`):
+```
+serie=selic_meta ano_inicio=2015 ano_fim=2025 extrair=sim
+
+[extração]
+ano   esperado  recebidos  situação
+2015       365        365  gravado
+...   (uma linha por ano)
+2025       365        365  gravado
+OK: 11 de 11 anos, 4.018 registros, 11 arquivos em /Volumes/juro_real/bronze/landing/sgs/selic_meta/
+
+[pré-condição]
+OK: landing pronta: ano=2015 a ano=2025, 11 arquivos dados.json
+
+[carga]
+selic_meta_raw: nesta execução 4.018 linhas; total 4.018 linhas
+
+[conferências]
+ano   calendario  no_arquivo  na_bronze  bate
+2015         365         365        365  sim
+...   (uma linha por ano)
+DESCRIBE HISTORY: versão, operação, linhas gravadas
+OK: juro_real.bronze.selic_meta_raw com 4.018 linhas de 11 arquivos (2015–2025); C1 a C6 conferidas
+```
+- **Números:**
+  - "nesta execução" é o total depois da carga menos o total antes (0 se a tabela não existia);
+  - `calendario` é calculado (os dias do ano, ou 12);
+  - `no_arquivo` é a contagem do arquivo relido da landing;
+  - `na_bronze` é lido da tabela.
+- **O que muda entre execuções, declarado:**
+  - com `extrair = nao`, o bloco da extração vira uma linha só: `extrair=nao: usando o que já está na landing`;
+  - na 2ª execução seguida, aparece `nesta execução 0 linhas`, e o total não muda;
+  - o `DESCRIBE HISTORY` não ganha versão nova, mas o número da versão e a hora variam;
+  - nenhum `_ingested_at` é impresso.
+- **Falha**, onde a execução para e fica vermelha:
+  1. **validação (B2):** todos os problemas de uma vez; nada é criado;
+  2. **extração (B4):** os anos que falharam; os anos bons ficam gravados e a carga não roda;
+  3. **pré-condição (B5):** uma linha por problema; a carga não roda;
+  4. **conferências (B8):** uma linha por falha, com o esperado e o achado; a tabela já foi escrita, e a correção é a do B8.
+
+  O texto de cada mensagem está **em aberto** (ver as mensagens no B8).
+- **Critério de aceite:** a linha `OK:` final aparece uma vez só, como a última linha, e só quando C1 a C6 passam. Numa execução vermelha, nenhuma linha começa com `OK: juro_real.bronze`.
 
 ## Entrega
 
