@@ -195,6 +195,10 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
 - **Critério de aceite:**
   - `typeof(data)` = `string`, `typeof(valor)` = `string` e `typeof(ano)` = `int`;
   - com 2015–2025, `selic_meta_raw` tem **4.018** linhas e `ipca_raw` tem **132**.
+
+  **Execução 1 da Selic (05/12/2026, `extrair = sim`):** 11 de 11 anos, 4.018 registros na extração, `nesta execução 4.018 linhas`, `bate = sim` nos 11 anos, e a linha `OK:` final com C1 a C6 conferidas. Tipos conferidos no mesmo dia: `typeof(data)` = `string`, `typeof(valor)` = `string` e `typeof(ano)` = `int`, numa linha só, com 4.018 linhas. `SHOW VOLUMES IN juro_real.bronze` lista `checkpoints` e `landing`, o que cumpre o critério do B3.
+
+  **Execução 4, IPCA (05/12/2026, `extrair = sim`):** 11 de 11 anos com 12 registros cada, 132 na extração, `nesta execução 132 linhas`, `bate = sim` nos 11 anos, `DESCRIBE HISTORY` com v0 `CREATE TABLE`, v1 com 120 e v2 com 12 (120 + 12 = 132), e a linha `OK:` final com C1 a C6 conferidas. Total das duas séries: 4.018 + 132 = **4.150**, igual à medição da fonte.
 - **Limite:** um campo novo na fonte vai para o `_rescued_data` (C5). Se o arquivo deixar de ser uma lista, a C1 falha e esta decisão é revista.
 - **Detalhes (S13 e S14, aceitos em 05/12/2026):**
   - `toTable` grava com `checkpointLocation` = o checkpoint da série, sem `mergeSchema`;
@@ -205,6 +209,8 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
 ### B7. Idempotência e checkpoint *(herdado do modelo)*
 - **Regra:** um checkpoint por série, derivado de `TOPICO` e da série. Rodar de novo lê só arquivo novo.
 - **Critério de aceite:** a 2ª carga seguida grava 0 linhas, e o `DESCRIBE HISTORY` da tabela não ganha versão nova.
+  **Provado em 05/12/2026 (execução 2 da Selic, `extrair = nao`, logo depois da 1):** `nesta execução 0 linhas; total 4.018 linhas`; o `DESCRIBE HISTORY` continuou com v0, v1 e v2; C1 a C6 conferidas.
+  **Provado em 05/12/2026 (execução 3 da Selic, `extrair = sim`):** os 11 arquivos foram regravados (`OK: 11 de 11 anos, 4.018 registros`) e a carga gravou `0 linhas`, com o `DESCRIBE HISTORY` ainda em v0, v1 e v2. O Auto Loader não relê um arquivo regravado no mesmo caminho (`allowOverwrites = false`).
 - **Limite (declarado, decidido em 05/12/2026: aceitar e vigiar):** o Auto Loader reconhece o arquivo pelo caminho (`cloudFiles.allowOverwrites` fica no padrão, `false`). Se a fonte revisar um ano e a extração regravar `dados.json` no mesmo caminho, a revisão **não entra sozinha** na Bronze. A C1 compara o conteúdo, e não só a contagem, então a execução termina vermelha. A correção é recomeçar a camada (B8). *Hipótese, não medida (a API não guarda histórico):* a meta Selic e o IPCA de anos fechados não são revisados.
 - **Descartadas:** uma versão por extração (`ano=AAAA/extraido=AAAA-MM-DD.json`) reabriria a D2 e as conferências; só declarar o limite deixaria a revisão passar em silêncio.
 
@@ -296,6 +302,9 @@ OK: juro_real.bronze.selic_meta_raw com 4.018 linhas de 11 arquivos (2015–2025
   - na 2ª execução seguida, aparece `nesta execução 0 linhas`, e o total não muda;
   - o `DESCRIBE HISTORY` não ganha versão nova, mas o número da versão e a hora variam;
   - nenhum `_ingested_at` é impresso.
+  - a saída começa com a **célula Markdown** do notebook (as decisões B1 a B8), exibida formatada pelo `%run` ou pelo Job, e só depois vem a linha `serie=...`. É documentação, igual em toda execução; fica aceita (decidido em 05/12/2026, depois da execução 4);
+  - o Databricks exibe sozinho, na saída, uma linha de resumo para cada variável DataFrame criada no nível de cima de uma célula: `leitura:pyspark.sql.connect.dataframe.DataFrame = [data: string, valor: string ... 4 more fields]`, depois do bloco da pré-condição, e `tabela:...` com o mesmo resumo, depois do bloco da carga. Não vêm de nenhum `print`, são iguais em toda execução e ficam aceitas (decidido em 05/12/2026, depois da execução 1);
+  - o `DESCRIBE HISTORY` pode mostrar mais de uma versão `STREAMING UPDATE` numa mesma execução, porque o Auto Loader grava em lotes. Medido na execução 1 da Selic (05/12/2026): v0 `CREATE TABLE`, v1 com 3.653 linhas e v2 com 365, somando 4.018.
 - **Falha**, onde a execução para e fica vermelha:
   1. **validação (B2):** todos os problemas de uma vez; nada é criado;
   2. **extração (B4):** os anos que falharam; os anos bons ficam gravados e a carga não roda;
@@ -371,7 +380,7 @@ N falha(s) na conferência da Bronze (pasta: /Volumes/juro_real/bronze/landing/s
   - entrega os comandos que o usuário roda: uma execução e uma segunda, seguida.
 - Quando uma conferência não pega o erro que deveria pegar, ela para e avisa, em vez de ajustar uma à outra.
 - **Artefatos, na ordem:**
-  1. `notebooks/bronze_ingestao.py`, com uma **célula Markdown** no topo citando as decisões desta spec. Não pode ser uma docstring: em notebook, um texto solto é impresso como saída, e a saída tem de começar em `serie=...` (decidido em 05/12/2026, depois da execução 0);
+  1. `notebooks/bronze_ingestao.py`, com uma **célula Markdown** no topo citando as decisões desta spec. Não pode ser uma docstring: em notebook, um texto solto é impresso como saída cru (decidido em 05/12/2026, depois da execução 0). O `%run` e o Job exibem a célula Markdown **formatada** no topo da saída (visto na execução 4); isso fica aceito e declarado em Como a execução termina;
   2. o `.gitignore` (decidido em 05/12/2026): `.databricks/` (estado local do bundle), `__pycache__/`, `.venv/`, `.ipynb_checkpoints/` e configurações pessoais (`.vscode/`, `.idea/`, `.env`). Os dados moram nos volumes, não no disco;
   3. o `README.md` (fonte e licença, grão da tabela, como rodar do zero, limitações, e a seção "onde a IA errou e como eu descobri", começando vazia);
   4. o `ARQUITETURA.md`.
@@ -383,7 +392,6 @@ N falha(s) na conferência da Bronze (pasta: /Volumes/juro_real/bronze/landing/s
 
 - As regras marcadas *herdado do modelo* (B1, B3, retry e timeouts do B4, B7 e a correção do B8) não foram rediscutidas para o SGS. Elas valem pela regra de prioridade.
 - A meta Selic e o IPCA de anos fechados não são revisados pela fonte. É uma hipótese, não medida (ver o limite do B7); se for falsa, a C1 avisa.
-- O Auto Loader não relê um arquivo regravado no mesmo caminho (`allowOverwrites = false`, o padrão). Isso vem da regra do CLAUDE.md e não foi medido neste projeto. A 2ª execução seguida com `extrair = sim` prova (critério: 0 linhas gravadas).
 
 ## Fica para a spec da Silver
 
