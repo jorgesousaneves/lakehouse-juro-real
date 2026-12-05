@@ -199,6 +199,8 @@ Tudo o que é caminho ou nome de tabela é montado a partir de `CATALOGO`, `TOPI
   - com 2014–2025, `selic_meta_raw` tem **4.383** linhas e `ipca_raw` tem **144** (com 2015–2025 eram 4.018 e 132).
   - **Alargar o período para 2014** (rodar com `ano_inicio = 2014` e `extrair = sim` sobre a Bronze de 2015–2025): a extração grava 12 arquivos, e a carga lê só o novo `ano=2014/dados.json`. O resultado é `nesta execução 365 linhas; total 4.383` na Selic, e `nesta execução 12 linhas; total 144` no IPCA, com C1 a C6 conferidas em 12 arquivos.
 
+  **Provado em 05/12/2026 (alargamento para 2014):** Selic com 12 de 12 anos, 4.383 registros, `nesta execução 365 linhas; total 4.383 linhas`, `bate = sim` nos 12 anos e histórico v0–v3 (3.653 + 365 + 365 = 4.383). IPCA com 12 de 12 anos, 144 registros, `nesta execução 12 linhas; total 144 linhas` e histórico v0–v3 (120 + 12 + 12 = 144). Nas duas, a linha `OK:` com C1 a C6 conferidas. Total: **4.527**.
+
   **Execução 1 da Selic (05/12/2026, `extrair = sim`):** 11 de 11 anos, 4.018 registros na extração, `nesta execução 4.018 linhas`, `bate = sim` nos 11 anos, e a linha `OK:` final com C1 a C6 conferidas. Tipos conferidos no mesmo dia: `typeof(data)` = `string`, `typeof(valor)` = `string` e `typeof(ano)` = `int`, numa linha só, com 4.018 linhas. `SHOW VOLUMES IN juro_real.bronze` lista `checkpoints` e `landing`, o que cumpre o critério do B3.
 
   **Execução 4, IPCA (05/12/2026, `extrair = sim`):** 11 de 11 anos com 12 registros cada, 132 na extração, `nesta execução 132 linhas`, `bate = sim` nos 11 anos, `DESCRIBE HISTORY` com v0 `CREATE TABLE`, v1 com 120 e v2 com 12 (120 + 12 = 132), e a linha `OK:` final com C1 a C6 conferidas. Total das duas séries: 4.018 + 132 = **4.150**, igual à medição da fonte.

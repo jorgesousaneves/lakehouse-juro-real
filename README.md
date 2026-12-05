@@ -44,7 +44,7 @@ O desenho das camadas e o porquê de cada uma estão no [ARQUITETURA.md](ARQUITE
 | Versão | o Auto Loader não relê um arquivo regravado; uma revisão da fonte deixa a C1 vermelha | o SGS não tem campo de atualização |
 | Escopo | 2014–2025; ano mínimo por série (Selic 2000, IPCA 1980) | o IPCA acumulado em 12 meses de jan/2015 precisa do IPCA desde fev/2014; a Selic 432 começa em 05/03/1999 (1999 incompleto) |
 
-## Contagens esperadas (05/12/2026)
+## Contagens (05/12/2026)
 
 | Tabela | Linhas | Arquivos |
 |---|---|---|
@@ -52,7 +52,7 @@ O desenho das camadas e o porquê de cada uma estão no [ARQUITETURA.md](ARQUITE
 | `ipca_raw` | 144 (12 × 12) | 12 |
 | **Total** | **4.527** | **24** |
 
-Período 2014–2025. As contagens de cada ano foram medidas direto na API em 05/12/2026. A Bronze de 2015–2025 (4.150 linhas) foi provada no workspace no mesmo dia; o ano de 2014 entra na próxima execução.
+Período 2014–2025. As contagens de cada ano foram medidas direto na API em 05/12/2026. Provadas no workspace no mesmo dia: 4.383 + 144 = 4.527 linhas, com C1 a C6 conferidas nas duas séries.
 
 ## Como rodar do zero
 
