@@ -2,9 +2,11 @@
 
 Pipeline medalhão de juro real (Selic × IPCA, SGS do Banco Central) no Databricks.
 
-**A pergunta:** a Selic pagou acima da inflação? Mês a mês, de 2015 a 2025, compara a meta Selic com o IPCA acumulado em 12 meses e calcula o juro real.
+**A pergunta:** a Selic pagou acima da inflação? Mês a mês, de 2015 a 2025, compara a meta Selic acumulada em 12 meses com o IPCA acumulado nos mesmos 12 meses e calcula o juro real.
 
-**Estado em 05/12/2026:** a extração, a Bronze e a Silver estão prontas e provadas no workspace. A Gold ainda não existe.
+**A resposta (lida no banco em 06/12/2026):** em **110 dos 132 meses**, sim. Os 22 meses negativos são seguidos, de 10/2020 a 07/2022, e o pior foi 10/2021 (−6,51% em 12 meses). O melhor foi 06/2023 (10,22%).
+
+**Estado em 06/12/2026:** a extração, a Bronze, a Silver e a Gold estão prontas e provadas no workspace. Falta o Job.
 
 ## Fonte e licença
 
@@ -28,9 +30,9 @@ SGS (API) ──► landing ──► bronze ──► silver ──► gold
 | landing | `/Volumes/juro_real/bronze/landing/sgs/<serie>/ano=AAAA/dados.json` | pronta | 1 arquivo = a resposta da API para uma série e um ano, byte a byte |
 | bronze | `juro_real.bronze.selic_meta_raw`, `juro_real.bronze.ipca_raw` | pronta | 1 linha = 1 registro da fonte (`data`, `valor`), sem nenhum valor alterado |
 | silver | `juro_real.silver.selic_meta`, `juro_real.silver.ipca` | pronta | 1 linha = 1 dia (Selic) ou 1 mês (IPCA), com tipo, chave e comentários |
-| gold | — | a fazer | — |
+| gold | `juro_real.gold.juro_real_mensal`, `juro_real.gold.juro_real_anual` | pronta | 1 linha = 1 mês (janela de 12 meses) ou 1 ano civil |
 
-O desenho das camadas e o porquê de cada uma estão no [ARQUITETURA.md](ARQUITETURA.md). As decisões, com o número medido que motivou cada uma, estão em [specs/bronze.md](specs/bronze.md) e [specs/silver.md](specs/silver.md).
+O desenho das camadas e o porquê de cada uma estão no [ARQUITETURA.md](ARQUITETURA.md). As decisões, com o número medido que motivou cada uma, estão em [specs/bronze.md](specs/bronze.md), [specs/silver.md](specs/silver.md) e [specs/gold.md](specs/gold.md).
 
 ## Decisões da Bronze
 
@@ -106,6 +108,10 @@ spark.sql("DROP TABLE IF EXISTS juro_real.silver.<serie>")
 ```
 
 O histórico do Change Data Feed daquela tabela se perde junto.
+
+**7. Gold.** Depois das duas Silvers: no Git folder, faça o Pull, abra `notebooks/gold_juro_real`, ligue o serverless e rode tudo (**Run all**). Não há parâmetro, e rodar o notebook não muda o arquivo do repositório. O notebook confere a Silver antes de criar o schema `gold`, recria as duas tabelas e termina com uma linha `OK: juro_real.gold.juro_real_mensal com N meses (...), X com juro real positivo; juro_real.gold.juro_real_anual com M anos (...); GC1 a GC6 conferidas`. Rodando de novo, as tabelas são recriadas com o mesmo conteúdo.
+
+A Gold não tem memória à parte: para recomeçar, basta rodar de novo. Ela é recriada inteira a cada execução.
 
 ## Conferências da Bronze
 
@@ -185,6 +191,66 @@ Antes de gravar, as guardas: **G1**, a ida e volta do valor sem diferença, e **
 
 Igual à Bronze. A 2ª execução cria uma versão `MERGE` com 0 e 0 no histórico da tabela, e o registro de mudanças não ganha nenhuma linha.
 
+## Gold
+
+Uma tabela por pergunta, lida só da Silver e recriada a cada execução (`CREATE OR REPLACE TABLE ... AS SELECT`). A regra de negócio mora só em SQL, no notebook `notebooks/gold_juro_real.sql`, numa view temporária `calculo_mensal` usada pelas duas tabelas. As decisões e as medições estão em [specs/gold.md](specs/gold.md).
+
+| Tabela | Pergunta | Grão | Colunas |
+|---|---|---|---|
+| `juro_real.gold.juro_real_mensal` | mês a mês, a Selic dos últimos 12 meses pagou acima da inflação dos mesmos 12 meses? | 1 linha por mês (`mes` no dia 01), de 01/2015 ao último mês completo na Silver | `mes` DATE, `selic_12m_pct`, `ipca_12m_pct` e `juro_real_12m_pct` DECIMAL(8,4) (em %), `juro_real_positivo` BOOLEAN, `tem_valor_fora_da_faixa` BOOLEAN |
+| `juro_real.gold.juro_real_anual` | em cada ano, a Selic pagou acima da inflação, e em quantos meses? | 1 linha por ano civil, de 2015 ao último ano com dezembro na mensal | `ano` INT, `selic_ano_pct`, `ipca_ano_pct` e `juro_real_ano_pct` DECIMAL(8,4) (em %), `meses_juro_real_positivo` INT |
+
+Toda coluna e as duas tabelas têm comentário no catálogo, com a unidade e a janela de cada número.
+
+### Decisões da Gold
+
+| Decisão | Escolha | Motivo (medido) |
+|---|---|---|
+| Selic do mês | a meta acumulada dia a dia nos mesmos 12 meses da janela do IPCA | com a meta do fim do mês, seriam 112 meses positivos, e não 110: o sinal muda em 8 meses (07–09/2020, 02–03/2022 e 05–07/2022) |
+| Fórmula | Fisher: (1 + Selic) / (1 + IPCA) − 1, antes de arredondar | a subtração simples erra até 0,49 p.p. |
+| Composição | cada dia vale (1 + taxa/100) elevado a 1/dias do ano (365 ou 366) | um ano inteiro com a taxa constante dá exatamente a taxa; contra 1/365 fixo, a diferença é de até 0,04 p.p., sem mudar nenhum sinal |
+| Tipo | DECIMAL(8,4), em % | 4 casas deixam as conferências compararem exato; a tela arredonda |
+| Positivo | `juro_real_positivo` sai da coluna já arredondada | bate com o número que quem lê vê; o menor juro real em módulo é 0,4475%, então as duas bases dão 110 |
+| Anual | a linha do ano é a linha de dezembro da mensal, mais os meses positivos do ano | a janela de dezembro é o ano fechado |
+| Marca da R4 | `tem_valor_fora_da_faixa` mostra a marca da Silver na janela, sem filtrar | um extremo novo pode ser real; hoje, 0 meses marcados |
+| Período | de 01/2015, fixo, ao último mês com a janela completa na Silver | quando a Silver ganhar 2026, a Gold cresce sem mudar o SQL |
+| Comentários de coluna | `CREATE OR REPLACE TABLE ... COMMENT ... AS SELECT` e, na célula seguinte, um `ALTER TABLE ... ALTER COLUMN` com todas as colunas | o `CREATE OR REPLACE ... AS SELECT` não aceita lista de colunas (`PARSE_SYNTAX_ERROR` sem tipo; "Schema may not be specified in a RTAS" com tipo) |
+| ANSI | ligado no topo do notebook | sem ele, um `CAST` que estoura vira nulo, e um nulo não conta como diferença numa conferência |
+
+### Conferências da Gold
+
+Rodam num `SELECT` só, depois das duas tabelas, comparando com a Silver recalculada ou com a outra Gold, nunca com números fixos. Todas as falhas aparecem juntas numa mensagem, e qualquer falha deixa a execução vermelha.
+
+| | Confere |
+|---|---|
+| GC1 | a mensal tem um mês por linha = os meses do IPCA na Silver no período; a anual, um ano por linha = os anos com dezembro na mensal. **A soma contra a Silver:** os meses cobertos pela anual (12 por ano) = os meses do IPCA na Silver nesses anos, e os dias cobertos = os dias da Selic na Silver nesses anos |
+| GC2 | cada janela tem 12 meses de IPCA e todos os dias do calendário na Selic |
+| GC3 | cada linha da anual = a linha de dezembro da mensal, nas três taxas |
+| GC4 | em cada ano, os meses positivos da anual = os positivos da mensal naquele ano, de 0 a 12 |
+| GC5 | em cada mês, a Selic, o IPCA, o juro real e o positivo, recalculados direto da Silver por outro caminho (uma subconsulta por mês, sem a view), = os da mensal |
+| GC6 | `tem_valor_fora_da_faixa` recalculado da Silver = o da mensal |
+
+Antes de rodar no workspace, o SQL das conferências foi provado sobre a Silver em cópias quebradas (um mês a mais, uma taxa + 0,0001, uma marca trocada, um ano com a contagem errada): cada conferência ficou vermelha com o erro que devia pegar.
+
+### Contagens da Gold (06/12/2026)
+
+| Ano | Selic no ano (%) | IPCA no ano (%) | Juro real no ano (%) | Meses com juro real positivo |
+|---|---|---|---|---|
+| 2015 | 13,4702 | 10,6735 | 2,5270 | 12 |
+| 2016 | 14,1789 | 6,2881 | 7,4240 | 12 |
+| 2017 | 10,1360 | 2,9473 | 6,9828 | 12 |
+| 2018 | 6,5807 | 3,7455 | 2,7329 | 12 |
+| 2019 | 6,0337 | 4,3060 | 1,6563 | 12 |
+| 2020 | 2,8820 | 4,5173 | −1,5646 | 9 |
+| 2021 | 4,5147 | 10,0611 | −5,0393 | 0 |
+| 2022 | 12,5378 | 5,7848 | 6,3837 | 5 |
+| 2023 | 13,2948 | 4,6211 | 8,2906 | 12 |
+| 2024 | 10,9394 | 4,8313 | 5,8266 | 12 |
+| 2025 | 14,4138 | 4,2644 | 9,7343 | 12 |
+| **Total** | | | | **110** |
+
+A mensal tem 132 linhas (01/2015 a 12/2025), 110 com juro real positivo e 0 marcadas; a anual tem 11. Provado em duas execuções seguidas: a 2ª recriou as tabelas com o mesmo conteúdo (comparado com a versão da 1ª: 0 linhas de diferença), e cada execução cria 2 versões em cada tabela no histórico (`CREATE OR REPLACE TABLE AS SELECT` e `CHANGE COLUMNS`).
+
 ## Limitações
 
 - **Revisão da fonte:** se o Banco Central revisar um valor de um ano já carregado, a revisão não entra sozinha. A C1 fica vermelha, e a correção é recomeçar a série do zero. Que a meta Selic e o IPCA de anos fechados não são revisados é uma hipótese, porque a API não guarda histórico.
@@ -194,7 +260,11 @@ Igual à Bronze. A 2ª execução cria uma versão `MERGE` com 0 e 0 no históri
 - **A Silver não apaga:** uma data que some da Bronze (por exemplo, numa Bronze recomeçada com um período menor) fica na Silver. A V1 e a V2 ficam vermelhas, e a correção é recomeçar a Silver.
 - **Faixa da R4 fixa:** foi medida em 2014–2025, e um extremo novo só gera um aviso (a meta Selic chegou a 26,50 em 31/05/2003). Quando um extremo real aparecer, a faixa é revista na spec, e a Silver é recomeçada.
 - **Recomeçar a Silver apaga o histórico do Change Data Feed** daquela tabela. Ele se refaz a partir da Bronze, mas as revisões antigas deixam de aparecer.
-- **Ainda sem Job:** por enquanto, as execuções são feitas por `%run`. O Job no bundle é um passo seguinte.
+- **A Selic da Gold é uma aproximação:** usa a meta (SGS 432), e não a Selic efetiva (SGS 11), e compõe por dia corrido, e não pelos 252 dias úteis do Banco Central. O número fica um pouco acima da Selic efetiva publicada. Para a pergunta "quanto rendeu um investimento na Selic", a fonte teria de mudar.
+- **`meses_juro_real_positivo` olha para trás:** cada mês da anual conta a janela dos 12 meses anteriores, que entra no ano anterior. Não é "o mês em que a Selic do mês ganhou do IPCA do mês".
+- **A Gold é gravada antes de ser conferida:** se uma conferência falhar, as tabelas já foram recriadas, e o consumo pode ler o número errado até a correção. Entre o `CREATE OR REPLACE` e o `ALTER`, a tabela fica um instante sem comentários de coluna.
+- **Arredondamento na GC5:** num mês novo, a soma em outra ordem pode cair na fronteira de um arredondamento e diferir na 4ª casa. Se isso acontecer, a decisão volta para a spec (uma tolerância de 0,0001 seria uma exceção declarada).
+- **Ainda sem Job:** por enquanto, a Bronze e a Silver rodam por `%run`, e a Gold por Run all no Git folder. O Job no bundle é um passo seguinte.
 
 ## Onde a IA errou e como eu descobri
 
@@ -207,3 +277,8 @@ Igual à Bronze. A 2ª execução cria uma versão `MERGE` com 0 e 0 no históri
 | Afirmou que uma célula Markdown não aparece na saída. O `%run` exibe a célula formatada | na saída da execução 4 |
 | Na spec da Silver, mandou escapar a aspa de um comentário dobrando-a (`''`). No Databricks, `'a''b'` vira `ab`: a aspa some em silêncio. O certo é `\'` | numa medição do `SELECT 'a''b'`, feita na leitura do notebook contra a spec, antes de rodar |
 | Repetiu na Silver o erro da Bronze: um `spark.sql(CREATE TABLE ...)` como última expressão de uma célula, que imprime `DataFrame[]` na saída | na saída da 1ª execução da Selic na Silver |
+| Na spec da Gold, escreveu "nove anos com 12 meses positivos". São oito (8 × 12 + 9 + 0 + 5 = 110) | conferindo se a soma da tabela fechava em 110 |
+| Na spec da Gold, escreveu que o sinal mudava em "8 meses (jul–set/2020 e fev–jul/2022)". Fev–jul são 6 meses, e 3 + 6 = 9. Abril de 2022 não muda | a IA que implementou conferiu a conta; a medição de novo listou os 8 meses |
+| Na spec da Gold, supôs que `CREATE OR REPLACE TABLE t (coluna COMMENT '...') AS SELECT` aceitava o comentário de coluna sem o tipo. Não aceita, nem com o tipo | a IA que implementou desconfiou; uma medição numa tabela descartável deu `PARSE_SYNTAX_ERROR` e "Schema may not be specified in a RTAS" |
+| Na spec da Gold, a GC5 recalculava da Silver só os 11 dezembros: um erro de janela de janeiro a novembro passaria | a IA que implementou apontou, ao ler a spec antes de escrever |
+| Na spec da Gold, a GC4 comparava só o total de meses positivos: dois erros que se compensam (2020 com 10, 2022 com 4) passavam pelas seis conferências | numa cópia quebrada da anual, na leitura do notebook contra a spec, antes de rodar |

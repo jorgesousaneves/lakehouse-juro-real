@@ -3,11 +3,11 @@
 ELT em camadas (medalhão) no Databricks Free Edition, com computação serverless e Unity Catalog.
 
 ```
-                     ┌──────────── catálogo juro_real ──────────────────────────────────────────────┐
-SGS do Banco Central │  landing (volume)  ──►  bronze (schema)  ──►  silver (schema)  ──►  gold     │
-432 Selic meta  ───► │  sgs/selic_meta/       selic_meta_raw        selic_meta             a fazer  │
-433 IPCA        ───► │  sgs/ipca/             ipca_raw              ipca                            │
-                     └──────────────────────────────────────────────────────────────────────────────┘
+                     ┌──────────── catálogo juro_real ────────────────────────────────────────────────────────┐
+SGS do Banco Central │  landing (volume)  ──►  bronze (schema)  ──►  silver (schema)  ──►  gold (schema)      │
+432 Selic meta  ───► │  sgs/selic_meta/       selic_meta_raw        selic_meta  ─┐         juro_real_mensal   │
+433 IPCA        ───► │  sgs/ipca/             ipca_raw              ipca        ─┴──►      juro_real_anual    │
+                     └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 **Regra geral:** cada camada tem um só trabalho, lê só da camada anterior e nunca escreve na camada de onde lê.
@@ -17,7 +17,7 @@ SGS do Banco Central │  landing (volume)  ──►  bronze (schema)  ──�
 | O quê | Onde |
 |---|---|
 | catálogo (o projeto) | `juro_real` |
-| schema (a camada) | `bronze` e `silver`; depois `gold` |
+| schema (a camada) | `bronze`, `silver` e `gold` |
 | volume de arquivos | `juro_real.bronze.landing` |
 | volume da memória do Auto Loader | `juro_real.bronze.checkpoints` |
 | arquivo da landing | `/Volumes/juro_real/bronze/landing/sgs/<serie>/ano=AAAA/dados.json` |
@@ -26,8 +26,11 @@ SGS do Banco Central │  landing (volume)  ──►  bronze (schema)  ──�
 | notebook da Bronze | `notebooks/bronze_ingestao.py` |
 | tabela da Silver (uma por série) | `juro_real.silver.<serie>` (`selic_meta`, `ipca`) |
 | notebook da Silver | `notebooks/silver_refino.py` |
+| tabelas da Gold (uma por pergunta) | `juro_real.gold.juro_real_mensal` e `juro_real.gold.juro_real_anual` |
+| definição única do cálculo da Gold | a view temporária `calculo_mensal` |
+| notebook da Gold | `notebooks/gold_juro_real.sql` (só SQL, sem parâmetro) |
 
-Em cada notebook, o que muda entre as séries fica num dicionário `SERIES` no topo: na Bronze, o código SGS, a periodicidade e o ano mínimo; na Silver, os nomes das colunas, a faixa da R4 e os comentários. Uma série nova é uma entrada nova nesse dicionário, e não uma cópia do notebook.
+Em cada notebook, o que muda entre as séries fica num dicionário `SERIES` no topo: na Bronze, o código SGS, a periodicidade e o ano mínimo; na Silver, os nomes das colunas, a faixa da R4 e os comentários. Uma série nova é uma entrada nova nesse dicionário, e não uma cópia do notebook. A Gold não tem dicionário: ela junta as duas séries, e o SQL nomeia cada uma.
 
 ## Landing: guardar antes de entender
 
@@ -58,11 +61,24 @@ Em cada notebook, o que muda entre as séries fica num dicionário `SERIES` no t
 - **Qualidade:** a R4 marca na coluna `fora_da_faixa_medida` um valor fora da faixa medida em 2014–2025 e avisa, sem filtrar. O IPCA tem 12 meses negativos (deflação), então não existe a regra "valor ≥ 0".
 - **O que não faz** (é da Gold): juntar as séries, agregar a Selic por mês, acumular o IPCA e calcular o juro real.
 
-## Gold (a fazer)
+## Gold: uma tabela por pergunta
 
-Uma tabela por pergunta, recriada a cada execução (`CREATE OR REPLACE TABLE`). A primeira deve responder ao juro real mês a mês (a Selic contra o IPCA acumulado em 12 meses).
+- **O que garante:** a resposta pronta de uma pergunta, que a tela só lê, sem calcular nada.
+- **Forma:** duas tabelas, cada uma com o grão na primeira frase do comentário:
+  - `gold.juro_real_mensal`: 1 linha por mês, com a meta Selic acumulada nos 12 meses que terminam no mês, o IPCA dos mesmos 12 meses e o juro real de Fisher;
+  - `gold.juro_real_anual`: 1 linha por ano civil, igual à linha de dezembro da mensal, mais quantos meses do ano tiveram juro real positivo.
+- **Como, nesta ordem** (um notebook só de SQL, lido de cima a baixo):
+  1. liga o modo ANSI: um `CAST` que estoura para a execução, em vez de virar nulo;
+  2. confere que as duas tabelas da Silver existem e têm linhas, antes de criar qualquer coisa;
+  3. cria o schema `gold`, se não existir;
+  4. define o cálculo uma vez só, na view temporária `calculo_mensal`;
+  5. recria cada tabela com `CREATE OR REPLACE TABLE ... AS SELECT` (os dados trocam de uma vez, e a tabela nunca deixa de existir) e, logo depois, comenta as colunas com um `ALTER TABLE`;
+  6. roda as conferências e, por último, mostra a linha `OK:` com os números lidos das tabelas.
+- **Por que recriar, e não `MERGE`:** a Gold é pequena (132 + 11 linhas) e derivada. Recriada inteira, ela já traz qualquer revisão da Silver, e não guarda memória à parte.
+- **Conferências GC1 a GC6:** depois das duas tabelas, num `SELECT` só. Comparam a Gold com a Silver recalculada por outro caminho (contagens, a soma de meses e dias, cada janela completa, cada taxa de cada mês, a marca da R4) e a anual com a mensal (dezembro e os meses positivos, ano a ano). Qualquer falha deixa a execução vermelha.
+- **O que não faz:** filtrar os meses marcados pela R4 (só mostra a marca) e formatar para a tela (as taxas ficam com 4 casas, e a tela arredonda).
 
 ## Execução
 
-- **Hoje:** por `%run`, de um notebook fora do Git folder (ver o README).
-- **Depois:** um Job no bundle (`databricks.yml`). A série fica em cada task; o período e o `extrair = nao` ficam no Job. As duas bronzes rodam em paralelo, com `max_concurrent_runs: 1`. Cada Silver depende da Bronze da mesma série. As duas Silvers podem rodar em paralelo, porque são tabelas diferentes; o que não pode é dois `MERGE` ao mesmo tempo na mesma tabela.
+- **Hoje:** a Bronze e a Silver por `%run`, de um notebook fora do Git folder; a Gold por Run all, no próprio Git folder (ver o README).
+- **Depois:** um Job no bundle (`databricks.yml`). A série fica em cada task; o período e o `extrair = nao` ficam no Job. As duas bronzes rodam em paralelo, com `max_concurrent_runs: 1`. Cada Silver depende da Bronze da mesma série. As duas Silvers podem rodar em paralelo, porque são tabelas diferentes; o que não pode é dois `MERGE` ao mesmo tempo na mesma tabela. A Gold depende das duas Silvers e é a última task: como a GC1 exige pelo menos 1 linha em cada tabela, uma Gold vazia já deixa o Job vermelho.
