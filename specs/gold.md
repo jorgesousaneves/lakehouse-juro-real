@@ -70,7 +70,7 @@
 
 ### GD2. A Selic do mês é a acumulada nos mesmos 12 meses do IPCA *(decidido em 06/12/2026)*
 - **Regra:** para o mês M, a janela vai do primeiro dia de M − 11 ao último dia de M. A Selic da janela é a meta composta dia a dia nessa janela (GD4), e o IPCA da janela é o produto de `(1 + variacao_mensal/100)` dos meses M − 11 a M, menos 1.
-- **Motivo:** mede o que a Selic "pagou" de fato no mesmo período da inflação. Medido em 06/12/2026 nos 132 meses: com a meta do fim do mês no lugar, o juro real seria positivo em 112 meses, e não em 110; o sinal mudaria em 8 meses (jul–set/2020 e fev–jul/2022), com até 4,69 p.p. de diferença. Em 2022, a meta do fim do mês diria "positivo" quando quem aplicou na Selic dos 12 meses perdeu para a inflação.
+- **Motivo:** mede o que a Selic "pagou" de fato no mesmo período da inflação. Medido em 06/12/2026 nos 132 meses: com a meta do fim do mês no lugar, o juro real seria positivo em 112 meses, e não em 110; o sinal mudaria em 8 meses (jul–set/2020, e fev–mar e mai–jul/2022; abril de 2022 não muda), com até 4,69 p.p. de diferença. A conta fecha: 3 meses de 2020 deixariam de ser positivos e 5 de 2022 passariam a ser, 110 − 3 + 5 = 112 (meses medidos de novo em 06/12/2026, a partir da pergunta P9 da implementação). Em 2022, a meta do fim do mês diria "positivo" quando quem aplicou na Selic dos 12 meses perdeu para a inflação.
 - **Critério de aceite:** a GC2 confere, em cada linha, que a janela tem 12 meses de IPCA e todos os dias do calendário na Selic.
 - **Limites:**
   - é uma aproximação: usa a **meta** (SGS 432), e não a Selic efetiva (SGS 11), e compõe por **dia corrido**, e não pelos 252 dias úteis do Banco Central (a Silver não tem calendário de dias úteis). O número fica um pouco acima da Selic efetiva publicada;
@@ -81,6 +81,7 @@
 - **Regra:** juro real = `(1 + selic) / (1 + ipca) − 1`, calculado com a Selic e o IPCA **antes** de arredondar.
 - **Motivo:** é o ganho real de verdade. Medido em 06/12/2026: a subtração simples `selic − ipca` erra até 0,49 p.p. em algum mês.
 - **Critério de aceite:** a GC3 e a GC5 recalculam o juro real com a mesma fórmula, também a partir das taxas **sem** arredondar. Conferido em 06/12/2026: recalcular a partir das taxas já arredondadas da tabela das Fontes dá −5.0394 em 2021, contra −5.0393 calculado antes de arredondar. Nos outros anos conferidos (2015, 2020 e 2025), dá igual.
+- **`juro_real_positivo` sai da coluna já arredondada** (P1 da implementação, decidido em 06/12/2026): é true quando `juro_real_12m_pct` (4 casas) > 0, como diz o comentário da coluna, e bate com o número que quem lê vê. Medido em 06/12/2026: o menor juro real em módulo nos 132 meses é 0,4475%, e as duas bases (arredondada e não arredondada) dão 110 positivos. **Limite:** um juro real entre 0 e 0,00005% conta como false; se isso acontecer, a coluna mostra 0.0000, e o false é coerente com ela.
 - **Descartada:** a subtração simples, que superestima o juro real quando as taxas são altas.
 
 ### GD4. Cada dia vale 1/dias do ano *(decidido em 06/12/2026)*
@@ -111,16 +112,25 @@
 - **A definição do cálculo é uma só:** uma view temporária `calculo_mensal`, lida da Silver, com a janela, a Selic, o IPCA, o juro real e a marca de cada mês. As duas tabelas são `SELECT`s sobre ela. As conferências que "fecham com a Silver" (GC2, GC5 e GC6) recalculam da Silver por outro caminho, e não pela view.
 - **Ordem do notebook:**
   1. a célula Markdown;
-  2. a pré-condição: as duas tabelas da Silver existem e têm pelo menos 1 linha (antes de criar qualquer coisa);
-  3. `CREATE SCHEMA IF NOT EXISTS juro_real.gold`;
-  4. a view `calculo_mensal`;
-  5. `CREATE OR REPLACE TABLE juro_real.gold.juro_real_mensal ... AS SELECT`;
-  6. `CREATE OR REPLACE TABLE juro_real.gold.juro_real_anual ... AS SELECT`;
-  7. as conferências GC1 a GC6, num `SELECT` só, que junta todas as falhas numa mensagem;
-  8. a linha final de sucesso.
+  2. `SET spark.sql.ansi.enabled = true` (P6 da implementação, decidido em 06/12/2026, igual à SV2 da Silver). **Motivo:** o ANSI já vem ligado no serverless (medido em 05/12/2026), mas sem ele um `CAST` para `DECIMAL(8,4)` que estoura vira nulo, e um nulo comparado com `<>` não conta como diferença numa conferência: a GC5 passaria calada. O fuso não é configurado, porque a Gold só usa DATE;
+  3. a pré-condição: as duas tabelas da Silver existem e têm pelo menos 1 linha (antes de criar qualquer coisa);
+  4. `CREATE SCHEMA IF NOT EXISTS juro_real.gold`;
+  5. a view `calculo_mensal`;
+  6. `CREATE OR REPLACE TABLE juro_real.gold.juro_real_mensal ... AS SELECT` e, na célula seguinte, um `ALTER TABLE` com os comentários das 6 colunas;
+  7. `CREATE OR REPLACE TABLE juro_real.gold.juro_real_anual ... AS SELECT` e, na célula seguinte, um `ALTER TABLE` com os comentários das 5 colunas;
+  8. as conferências GC1 a GC6, num `SELECT` só, que junta todas as falhas numa mensagem;
+  9. a linha final de sucesso.
 - **Motivo:** o CLAUDE.md manda a regra de negócio morar só no SQL, num notebook que se lê de cima a baixo. Medido em 06/12/2026: `raise_error` e `assert_true` param a execução com a mensagem.
 - **Custo aceito:** a saída é a das células de SQL (tabelas de resultado), e não as linhas `OK:` impressas da Bronze e da Silver.
-- **Hipótese (não medida, provada pela execução 1):** `CREATE OR REPLACE TABLE t (coluna COMMENT '...', ...) COMMENT '...' AS SELECT ...` aceita comentário de coluna sem o tipo. Se não aceitar, a IA que implementa avisa, e a decisão volta para esta spec.
+- **Comentários de coluna (P3 da implementação, medido e decidido em 06/12/2026):** a hipótese de que o `CREATE OR REPLACE TABLE ... AS SELECT` aceita uma lista de colunas com `COMMENT` é **falsa**. Medido no serverless, em `workspace.default`:
+  - `CREATE OR REPLACE TABLE t (x COMMENT 'coluna x') COMMENT 'medicao' AS SELECT 1 AS x` dá `PARSE_SYNTAX_ERROR` (*extra input 'coluna x'*);
+  - `CREATE OR REPLACE TABLE t (x INT COMMENT 'coluna x') COMMENT 'medicao' AS SELECT 1 AS x` dá *Operation not allowed: Schema may not be specified in a Replace Table As Select (RTAS) statement*;
+  - nenhuma tabela foi criada.
+
+  **Decisão:** cada tabela é `CREATE OR REPLACE TABLE ... COMMENT '...' AS SELECT` (os dados trocam de uma vez, como o curso pede), e logo depois os comentários de coluna entram por `ALTER TABLE ... ALTER COLUMN ... COMMENT`. **Custo aceito:** a cada execução, a tabela fica um instante sem comentário de coluna, e o histórico ganha as versões dos `ALTER`.
+  - **Um `ALTER` por tabela, com todas as colunas** (medido em 06/12/2026, em `workspace.default`, tabela apagada depois): `ALTER TABLE t ALTER COLUMN x COMMENT 'coluna x', y COMMENT 'coluna y'` respondeu `OK`, e o `information_schema.columns` mostrou os dois comentários. Os textos são os da seção "Contrato".
+  - **Não medido, provado pelas execuções 1 e 2:** se o `CREATE OR REPLACE` apaga os comentários de coluna da execução anterior, e quantas versões o `ALTER` cria no `DESCRIBE HISTORY`. Nenhum dos dois muda o código: o `ALTER` roda em toda execução. O resultado fica declarado aqui depois da execução 2.
+  - **Descartadas:** a tabela declarada com tipo e comentário mais um `INSERT` (fica vazia entre os dois comandos, e vazia de vez se o `INSERT` falhar); só o comentário da tabela (o consumo perde a unidade e a janela de cada coluna).
 
 ### GD9. Período: de jan/2015 ao último mês completo *(decidido em 06/12/2026)*
 - **Regra:**
@@ -144,12 +154,13 @@
 | GC2 | para cada mês da mensal, recalculado da Silver: 12 meses de IPCA entre M − 11 e M, e dias da Selic na janela = dias do calendário da janela | janela incompleta, buraco na Silver |
 | GC3 | cada linha da anual = a linha de dezembro do mesmo ano na mensal, nas três taxas, exato | a anual calculada por outra regra ou desatualizada |
 | GC4 | a soma de `meses_juro_real_positivo` da anual = a contagem de `juro_real_positivo` na mensal nos mesmos anos, e cada ano tem de 0 a 12 | contagem errada na anual |
-| GC5 | o IPCA e a Selic de cada ano, recalculados direto da Silver agrupando por ano (produto dos 12 meses; composição dos dias do ano), e o juro real de Fisher com eles = os da anual, exato depois do arredondamento da GD5 | erro de fórmula ou de janela na view |
+| GC5 | para **cada mês** da mensal, a Selic e o IPCA recalculados direto da Silver por outro caminho (uma subconsulta por mês sobre os dias e os meses da janela, sem a view `calculo_mensal` e sem função de janela), o juro real de Fisher com eles e o `juro_real_positivo` desse juro arredondado = os da mensal, exato depois do arredondamento da GD5. A anual fica coberta pela GC3, que a amarra a dezembro | erro de fórmula ou de janela na view, em qualquer mês; sinal errado |
 | GC6 | `tem_valor_fora_da_faixa` recalculado da Silver = o da mensal, em todas as linhas | marca perdida |
 
 - **A soma da GC1 (acrescentada em 06/12/2026):** o requisito 6 do projeto pede "uma conferência da soma contra a Silver", e o desafio 3 do curso diz "as Gold somam o mesmo que a Silver filtrada". Medido na Silver em 06/12/2026, de 2015 a 2025: **132** meses do IPCA (11 × 12) e **4.018** dias da Selic, igual aos 4.018 dias do calendário de 01/01/2015 a 31/12/2025 (8 × 365 + 3 × 366).
-- **Medido em 06/12/2026 para a GC5:** recalculando por `GROUP BY` ano, a diferença para a janela de dezembro foi 0 no IPCA e até 4,4 × 10⁻¹⁶ na Selic, antes de arredondar. Depois do arredondamento a 4 casas, **0 de 11 anos diferem**.
-- **Limite da GC5:** a soma em outra ordem pode, num ano novo, cair exatamente na fronteira de um arredondamento e diferir na 4ª casa. Se a GC5 ficar vermelha só por 0,0001, a IA ou o usuário param e voltam a esta spec (uma tolerância de 0,0001 vira uma exceção declarada), em vez de ajustar a conferência na hora.
+- **A GC5 passou dos 11 anos para os 132 meses** (P2 da implementação, decidido em 06/12/2026): recalculando só os anos, um erro de janela de janeiro a novembro passava sem nenhuma conferência vermelha.
+- **Medido em 06/12/2026 para a GC5:** recalculando cada mês por uma subconsulta direto na Silver, contra a soma por função de janela sobre os totais do mês, **0 de 132 meses diferem** depois do arredondamento a 4 casas (Selic, IPCA e juro real); a maior diferença antes de arredondar foi de 1,3 × 10⁻¹³ p.p. no juro real. Antes, por `GROUP BY` ano: 0 de 11 anos diferiam.
+- **Limite da GC5:** a soma em outra ordem pode, num mês novo, cair exatamente na fronteira de um arredondamento e diferir na 4ª casa. Se a GC5 ficar vermelha só por 0,0001, a IA ou o usuário param e voltam a esta spec (uma tolerância de 0,0001 vira uma exceção declarada), em vez de ajustar a conferência na hora.
 - **Correção de uma falha:** achar a causa (na Silver ou no SQL) e rodar de novo. A Gold é recriada inteira a cada execução, e não tem memória à parte.
 
 #### Contrato
@@ -181,7 +192,7 @@ Comentário da tabela:
 | `juro_real_ano_pct` | DECIMAL(8,4) | Juro real do ano, em %, pela fórmula de Fisher, calculado antes de arredondar. |
 | `meses_juro_real_positivo` | INT | Quantos dos 12 meses do ano têm juro_real_positivo = true em juro_real_mensal. Cada mês olha os 12 meses anteriores, então conta também a Selic e o IPCA do ano anterior. De 0 a 12. |
 
-- **Comentários de coluna:** o CLAUDE.md só exige o comentário da tabela na Gold, com o grão na primeira frase. Os comentários de coluna foram **acrescentados na montagem desta spec** e aceitos pelo usuário em 06/12/2026, porque o consumo lê a Gold e precisa da unidade e da janela de cada número. Critério de aceite: no catálogo, nenhuma coluna das duas tabelas sem comentário.
+- **Comentários de coluna:** o CLAUDE.md só exige o comentário da tabela na Gold, com o grão na primeira frase. Os comentários de coluna foram **acrescentados na montagem desta spec** e aceitos pelo usuário em 06/12/2026, porque o consumo lê a Gold e precisa da unidade e da janela de cada número. Critério de aceite: no catálogo, nenhuma coluna das duas tabelas sem comentário. **Conferido uma vez, pela CLI em somente leitura, depois da execução 1** (P7 da implementação, decidido em 06/12/2026), com a consulta no `information_schema.columns` e o resultado anotados aqui. Não é conferência do notebook: os comentários são texto fixo nos `ALTER` da GD8, e um `ALTER` que falha deixa a execução vermelha. **Limite:** uma coluna que ficou sem o seu `ALTER` no código não deixa nada vermelho; quem pega é a conferência pela CLI depois da execução 1, e depois de cada mudança nas colunas.
 
 ## Rodar de novo
 
@@ -189,7 +200,7 @@ A Gold é **recriada** a cada execução (`CREATE OR REPLACE TABLE`): é pequena
 
 | Situação | O que acontece | Critério de aceite |
 |---|---|---|
-| Nada mudou | as duas tabelas são recriadas com o mesmo conteúdo | 132 e 11 linhas, 110 positivos, GC1–GC6 OK; uma versão nova `CREATE OR REPLACE TABLE AS SELECT` no `DESCRIBE HISTORY` de cada tabela |
+| Nada mudou | as duas tabelas são recriadas com o mesmo conteúdo | 132 e 11 linhas, 110 positivos, GC1–GC6 OK; uma versão nova `CREATE OR REPLACE TABLE AS SELECT` no `DESCRIBE HISTORY` de cada tabela, seguida da(s) versão(ões) do `ALTER` (quantas, a declarar depois da execução 2, GD8) |
 | A Silver ganhou um ano (por exemplo, 2026) | o último mês completo avança sozinho (GD9) | 144 e 12 linhas, GC1–GC6 OK, sem mudar o SQL |
 | A Silver revisou um valor | a Gold recriada já traz o valor novo | GC1–GC6 OK |
 | A execução anterior falhou entre as duas tabelas | a mensal é nova e a anual, velha | a nova execução recria as duas: GC1–GC6 OK. Enquanto isso, a GC3 e a GC4 da execução que falhou ficariam vermelhas se a Silver tivesse mudado |
@@ -208,7 +219,7 @@ OK: juro_real.gold.juro_real_mensal com 132 meses (01/2015 a 12/2025), 110 com j
   Os números saem de `count(*)`, `count_if`, `min` e `max` das próprias tabelas, com milhar com ponto quando passar de 999.
 - **O que mais aparece, declarado:**
   - a célula Markdown, formatada, no topo;
-  - a tabela de resultado que o Databricks mostra para cada `CREATE` (por exemplo, `num_affected_rows` e `num_inserted_rows` nos dois `CREATE OR REPLACE TABLE ... AS SELECT`). *O formato exato não foi medido; o da execução 1 fica declarado aqui depois;*
+  - em cada `CREATE OR REPLACE TABLE ... AS SELECT`, uma tabela de resultado com as colunas `num_affected_rows` e `num_inserted_rows` e **0 linhas** ("No rows returned"); em cada `ALTER TABLE`, o texto `OK` (os dois medidos em 06/12/2026, em `workspace.default`);
   - as células de pré-condição e de conferência não mostram nada quando passam (ou uma tabela vazia, conforme o Databricks).
 - **Critério de aceite:** a linha `OK: juro_real.gold` aparece uma vez só, na última célula, e só quando GC1 a GC6 passam. Numa execução vermelha, a última célula não roda.
 
@@ -221,9 +232,16 @@ OK: juro_real.gold.juro_real_mensal com 132 meses (01/2015 a 12/2025), 110 com j
 ```
 Silver não está pronta para a Gold: juro_real.silver.ipca vazia | juro_real.silver.selic_meta vazia
 ```
-Uma tabela que não existe aparece como o próprio erro do Spark (`TABLE_OR_VIEW_NOT_FOUND`).
+Uma tabela que não existe aparece como o próprio erro do Spark (`TABLE_OR_VIEW_NOT_FOUND`). As tabelas vazias aparecem em ordem alfabética: `ipca`, depois `selic_meta` (P4 da implementação, 06/12/2026).
 
-**Conferências:** todas juntas, na ordem GC1 a GC6.
+**Conferências:** todas juntas, na ordem GC1 a GC6. Cada conferência que falha vira **uma** parte, com o esperado, o achado e o primeiro caso; o N de "N falha(s)" conta conferências, e não casos (P5 da implementação, decidido em 06/12/2026). Exemplos, ilustrativos, das partes que o exemplo completo abaixo não mostra:
+- `GC1 anual 10 linhas, esperado 11 (anos com dezembro na mensal)`;
+- `GC1 soma da anual 131 meses x 132 meses do IPCA na Silver`, e `GC1 soma da anual 4.017 dias x 4.018 dias da Selic na Silver`;
+- `GC2 mensal 03/2020: 11 meses de IPCA na janela, esperado 12`;
+- `GC4 soma da anual 109 x mensal 110`;
+- `GC5 mensal 03/2022: selic 12.5378 x 12.5379 recalculada da Silver`.
+
+Exemplo completo:
 ```
 3 falha(s) na conferência da Gold: GC1 mensal 131 linhas, esperado 132 (meses do IPCA na Silver de 01/2015 a 12/2025) | GC3 anual 2022 difere da mensal 12/2022: selic 12.5378 x 12.5379 | GC6 tem_valor_fora_da_faixa difere da Silver em 2 meses (ex.: 03/2020)
 ```
@@ -235,20 +253,19 @@ Uma tabela que não existe aparece como o próprio erro do Spark (`TABLE_OR_VIEW
   - escreve as suposições no fim desta spec;
   - nunca roda nada no workspace real;
   - entrega os comandos que o usuário roda: uma execução e uma segunda, seguida.
-- Quando uma conferência não pega o erro que deveria pegar, ela para e avisa, em vez de ajustar uma à outra. O mesmo vale para a hipótese da GD8.
+- Quando uma conferência não pega o erro que deveria pegar, ela para e avisa, em vez de ajustar uma à outra. O mesmo vale para o que a GD8 deixou para as execuções 1 e 2.
 - **Artefatos, na ordem:**
-  1. `notebooks/gold_juro_real.sql`, com a célula Markdown no topo citando GD1 a GD11;
-  2. a seção da Gold no `README.md`: as duas perguntas, o grão, as colunas, as decisões com os motivos medidos, as conferências, as contagens e as limitações (a Selic aproximada);
-  3. a seção da Gold no `ARQUITETURA.md`.
+  1. `notebooks/gold_juro_real.sql`, com a célula Markdown no topo citando GD1 a GD11. **É o único artefato da sessão de implementação** (decidido em 06/12/2026, como na Silver). Ela não faz commit: o usuário lê o diff e faz o commit;
+  2. depois que as duas execuções do usuário passarem, a seção da Gold no `README.md`: as duas perguntas, o grão, as colunas, as decisões com os motivos medidos, as conferências, as contagens lidas do banco e as limitações (a Selic aproximada);
+  3. depois disso, a seção da Gold no `ARQUITETURA.md`.
 
-  Um commit por passo.
+  Um commit por passo. **Motivo da ordem:** o README só leva números provados pela execução.
 - **Como o usuário roda:** depois do Pull no Git folder, abre `notebooks/gold_juro_real` no próprio Git folder, liga o serverless e roda tudo (**Run all**). Não há parâmetro. Rodar um notebook não muda o arquivo do repositório, então não vira mudança pendente. Depois, roda tudo de novo, para a 2ª execução.
 
 ## Suposições da spec
 
 - O IPCA de cada ano bate com o IPCA anual do IBGE (gabarito externo, não medido aqui).
-- `CREATE OR REPLACE TABLE ... (coluna COMMENT '...') ... AS SELECT` aceita comentário de coluna sem tipo (GD8; provado pela execução 1).
-- O formato da tabela de resultado de um `CREATE ... AS SELECT` no Databricks não foi medido (Como a execução termina).
+- O `CREATE OR REPLACE` pode apagar os comentários de coluna da execução anterior, e o número de versões que o `ALTER` cria não foi medido (GD8; provados pelas execuções 1 e 2).
 
 ## Fica para a spec do consumo (dashboard)
 
