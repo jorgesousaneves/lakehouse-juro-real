@@ -6,7 +6,7 @@ Pipeline medalhão de juro real (Selic × IPCA, SGS do Banco Central) no Databri
 
 **A resposta (lida no banco em 06/12/2026):** em **110 dos 132 meses**, sim. Os 22 meses negativos são seguidos, de 10/2020 a 07/2022, e o pior foi 10/2021 (−6,51% em 12 meses). O melhor foi 06/2023 (10,22%).
 
-**Estado em 06/12/2026:** a extração, a Bronze, a Silver e a Gold estão prontas e provadas no workspace. Falta o Job.
+**Estado em 06/12/2026:** a extração, a Bronze, a Silver, a Gold e o Job no bundle (`databricks.yml`) estão prontos e provados no workspace.
 
 ## Fonte e licença
 
@@ -112,6 +112,72 @@ O histórico do Change Data Feed daquela tabela se perde junto.
 **7. Gold.** Depois das duas Silvers: no Git folder, faça o Pull, abra `notebooks/gold_juro_real`, ligue o serverless e rode tudo (**Run all**). Não há parâmetro, e rodar o notebook não muda o arquivo do repositório. O notebook confere a Silver antes de criar o schema `gold`, recria as duas tabelas e termina com uma linha `OK: juro_real.gold.juro_real_mensal com N meses (...), X com juro real positivo; juro_real.gold.juro_real_anual com M anos (...); GC1 a GC6 conferidas`. Rodando de novo, as tabelas são recriadas com o mesmo conteúdo.
 
 A Gold não tem memória à parte: para recomeçar, basta rodar de novo. Ela é recriada inteira a cada execução.
+
+**8. Depois da primeira carga, pelo Job.** Os passos 2 a 7 são a primeira carga, à mão. Daí em diante, o pipeline inteiro roda pelo Job, descrito na seção "Job" abaixo.
+
+## Job
+
+O pipeline inteiro é um Job, declarado no [databricks.yml](databricks.yml) na raiz do repositório e publicado pela CLI. As decisões e os runs estão em [specs/job.md](specs/job.md).
+
+| Task | Notebook | Parâmetro da task | Depende de |
+|---|---|---|---|
+| `bronze_selic_meta` | `notebooks/bronze_ingestao.py` | `serie = selic_meta` | — |
+| `bronze_ipca` | `notebooks/bronze_ingestao.py` | `serie = ipca` | — |
+| `silver_selic_meta` | `notebooks/silver_refino.py` | `serie = selic_meta` | `bronze_selic_meta` |
+| `silver_ipca` | `notebooks/silver_refino.py` | `serie = ipca` | `bronze_ipca` |
+| `gold` | `notebooks/gold_juro_real.sql` | — | `silver_selic_meta` e `silver_ipca` |
+
+**Parâmetros: onde mora cada um.** O que muda entre as tasks fica na task; o que muda entre as execuções fica no Job.
+
+| Parâmetro | Onde | Valor | Por quê |
+|---|---|---|---|
+| `serie` | em cada task (`base_parameters`) | `selic_meta` ou `ipca` | no Job, ele venceria o da task, e as duas séries carregariam a mesma |
+| `ano_inicio`, `ano_fim` | no Job | `"2014"`, `"2025"` | o período vale igual para todas as tasks |
+| `extrair` | no Job | `"nao"` | a landing já tem os 24 arquivos; com `sim`, cada run faria 24 chamadas à API para gravar 0 linhas. O widget tem `sim`, para quem roda a primeira vez à mão |
+
+**Como rodar** (no terminal, na raiz do clone; o endereço do workspace vem do perfil da CLI, nunca do arquivo):
+
+```bash
+databricks bundle validate
+```
+
+```bash
+databricks bundle deploy
+```
+
+```bash
+databricks bundle run pipeline_juro_real
+```
+
+Para trocar um parâmetro sem editar o arquivo, por exemplo quando 2026 fechar:
+
+```bash
+databricks bundle run pipeline_juro_real --params ano_fim=2026,extrair=sim
+```
+
+Mudou o `databricks.yml` no terminal: commit, push e Pull no Git folder. Para apagar o Job e os arquivos que o bundle publicou (as tabelas ficam): `databricks bundle destroy`.
+
+### Decisões do Job
+
+| Decisão | Escolha | Motivo (medido) |
+|---|---|---|
+| Paralelismo | as duas Bronzes em paralelo; as duas Silvers em paralelo; a Gold por último | cada Bronze e cada Silver grava na sua tabela; o que não pode é dois `MERGE` na mesma tabela ao mesmo tempo. No run, as Bronzes e as Silvers começaram no mesmo segundo |
+| Um run por vez | `max_concurrent_runs: 1` | um run novo não começa por cima de outro; no modo `development`, o 2º espera na fila |
+| Agendamento | nenhum; roda quando eu mando | a Bronze só aceita anos fechados, e o Job passa `ano_fim = 2025`: rodando sozinho, recalcularia o mesmo resultado |
+| Repetição automática | desligada nas 5 tasks (`disable_auto_optimization: true`) | no run de prova, o serverless repetiu cada Bronze sem nenhum retry no arquivo. Uma 2ª tentativa pode esconder uma falha: se a V3 da Silver falhar depois do `MERGE`, a 2ª tentativa acha 0 e 0 e termina verde |
+| Computação | serverless em todas, sem cluster nem warehouse | o notebook `.sql` da Gold rodou no serverless no 1º run |
+| Aviso de falha | nenhum e-mail | os runs são manuais, e o terminal mostra o resultado |
+
+### Runs provados (06/12/2026)
+
+| Run | Resultado | No banco depois |
+|---|---|---|
+| 1º e 2º, padrões do Job | 5 tasks verdes | Bronze 0 linhas novas; cada Silver com um `MERGE` sem mudança (0 linhas no registro de mudanças); Gold recriada com 132 meses, 110 positivos e 11 anos |
+| de prova, `--params ano_fim=2024` | vermelho de propósito: as duas Bronzes param na pré-condição com `ano fora do período 2014–2024: ano=2025/dados.json`, e as Silvers e a Gold não rodam | nada gravado. Prova que o parâmetro do Job chega ao notebook e vence o widget |
+| 2º de prova, depois de desligar a repetição | vermelho, com uma tentativa só em cada Bronze | nada gravado |
+| verde, com a repetição desligada | 5 tasks verdes, uma tentativa cada (o print do formulário) | as mesmas contagens |
+
+No terminal, o `bundle run` mostra o link do run, `RUNNING`, `TERMINATED SUCCESS` e um bloco `Output:` vazio para cada task. As linhas `OK:` de cada notebook ficam na página do run.
 
 ## Conferências da Bronze
 
@@ -264,7 +330,9 @@ A mensal tem 132 linhas (01/2015 a 12/2025), 110 com juro real positivo e 0 marc
 - **`meses_juro_real_positivo` olha para trás:** cada mês da anual conta a janela dos 12 meses anteriores, que entra no ano anterior. Não é "o mês em que a Selic do mês ganhou do IPCA do mês".
 - **A Gold é gravada antes de ser conferida:** se uma conferência falhar, as tabelas já foram recriadas, e o consumo pode ler o número errado até a correção. Entre o `CREATE OR REPLACE` e o `ALTER`, a tabela fica um instante sem comentários de coluna.
 - **Arredondamento na GC5:** num mês novo, a soma em outra ordem pode cair na fronteira de um arredondamento e diferir na 4ª casa. Se isso acontecer, a decisão volta para a spec (uma tolerância de 0,0001 seria uma exceção declarada).
-- **Ainda sem Job:** por enquanto, a Bronze e a Silver rodam por `%run`, e a Gold por Run all no Git folder. O Job no bundle é um passo seguinte.
+- **O Job não foi provado do zero:** os runs provados partiram das tabelas já carregadas. Construir tudo a partir da landing foi provado camada a camada, à mão, e não pelo Job (seria destrutivo: apaga as tabelas, os checkpoints e o histórico do Change Data Feed da Silver).
+- **Sem repetição automática:** uma falha passageira da plataforma, e não do dado, também deixa o run vermelho. A correção é rodar o Job de novo, já que todas as camadas são idempotentes.
+- **Sem agendamento:** nada roda sozinho. Um ano novo entra por um run com `--params`.
 
 ## Onde a IA errou e como eu descobri
 
@@ -282,3 +350,7 @@ A mensal tem 132 linhas (01/2015 a 12/2025), 110 com juro real positivo e 0 marc
 | Na spec da Gold, supôs que `CREATE OR REPLACE TABLE t (coluna COMMENT '...') AS SELECT` aceitava o comentário de coluna sem o tipo. Não aceita, nem com o tipo | a IA que implementou desconfiou; uma medição numa tabela descartável deu `PARSE_SYNTAX_ERROR` e "Schema may not be specified in a RTAS" |
 | Na spec da Gold, a GC5 recalculava da Silver só os 11 dezembros: um erro de janela de janeiro a novembro passaria | a IA que implementou apontou, ao ler a spec antes de escrever |
 | Na spec da Gold, a GC4 comparava só o total de meses positivos: dois erros que se compensam (2020 com 10, 2022 com 4) passavam pelas seis conferências | numa cópia quebrada da anual, na leitura do notebook contra a spec, antes de rodar |
+| Na spec do Job, os critérios de aceite não pegavam um nome errado em `ano_inicio` ou `ano_fim`: o notebook cairia no padrão do widget, igual ao valor do Job | a IA que implementou apontou; virou o run de prova com `ano_fim=2024` |
+| A spec do Job não previa que o serverless repete sozinho uma task que falha | no run de prova, cada Bronze apareceu duas vezes (tentativas 0 e 1) |
+| A IA que implementou o Job inseriu o campo novo com uma substituição por regex, que entrou também dentro dos `depends_on` | o `bundle validate` acusou `mapping values are not allowed`; ela mesma refez e contou |
+| Usou o `last_altered` do catálogo para saber se a Silver ganhou versão no 1º run, e ele mostrava uma data antiga | o `DESCRIBE HISTORY` mostrou a versão nova, com o `MERGE` daquele run |

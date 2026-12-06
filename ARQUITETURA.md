@@ -78,7 +78,20 @@ Em cada notebook, o que muda entre as séries fica num dicionário `SERIES` no t
 - **Conferências GC1 a GC6:** depois das duas tabelas, num `SELECT` só. Comparam a Gold com a Silver recalculada por outro caminho (contagens, a soma de meses e dias, cada janela completa, cada taxa de cada mês, a marca da R4) e a anual com a mensal (dezembro e os meses positivos, ano a ano). Qualquer falha deixa a execução vermelha.
 - **O que não faz:** filtrar os meses marcados pela R4 (só mostra a marca) e formatar para a tela (as taxas ficam com 4 casas, e a tela arredonda).
 
-## Execução
+## Execução: um Job no bundle
 
-- **Hoje:** a Bronze e a Silver por `%run`, de um notebook fora do Git folder; a Gold por Run all, no próprio Git folder (ver o README).
-- **Depois:** um Job no bundle (`databricks.yml`). A série fica em cada task; o período e o `extrair = nao` ficam no Job. As duas bronzes rodam em paralelo, com `max_concurrent_runs: 1`. Cada Silver depende da Bronze da mesma série. As duas Silvers podem rodar em paralelo, porque são tabelas diferentes; o que não pode é dois `MERGE` ao mesmo tempo na mesma tabela. A Gold depende das duas Silvers e é a última task: como a GC1 exige pelo menos 1 linha em cada tabela, uma Gold vazia já deixa o Job vermelho.
+O pipeline é o Job `pipeline_juro_real`, declarado no `databricks.yml` (na raiz do repositório) e publicado pela CLI (`bundle validate`, `deploy`, `run`). O Job mora no repositório: cada mudança é um commit, e o modo `development` trava a edição pela interface.
+
+```
+bronze_selic_meta ──► silver_selic_meta ──┐
+                                          ├──► gold
+bronze_ipca       ──► silver_ipca       ──┘
+```
+
+- **Ordem e paralelismo:** as duas Bronzes rodam em paralelo, porque cada uma tem tabela e checkpoint próprios. Cada Silver depende só da Bronze da mesma série, e as duas Silvers rodam em paralelo, porque são tabelas diferentes: o que não pode é dois `MERGE` ao mesmo tempo na mesma tabela. A Gold depende das duas Silvers e é a última task. Como a GC1 exige pelo menos 1 linha em cada tabela, uma Gold vazia já deixa o Job vermelho, sem uma task final à parte.
+- **Parâmetros:** a série fica em cada task, porque muda entre as tasks. O período (`ano_inicio`, `ano_fim`) e o `extrair = nao` ficam no Job, porque mudam entre as execuções e valem para todas as tasks. O parâmetro do Job vence o da task, que vence o padrão do widget.
+- **Um run por vez:** `max_concurrent_runs: 1`; um 2º run pedido no meio espera na fila.
+- **Uma falha é uma falha:** a repetição automática do serverless está desligada nas 5 tasks, para que uma conferência vermelha não vire verde numa 2ª tentativa.
+- **Computação:** serverless em todas as tasks, inclusive a Gold, que é um notebook só de SQL. Nenhum cluster, warehouse ou endereço de workspace no arquivo.
+- **Sem agendamento:** a Bronze só aceita anos fechados. Um ano novo entra por um run com `--params ano_fim=<ano>,extrair=sim`.
+- **A primeira carga** foi feita à mão, camada por camada: a Bronze e a Silver por `%run`, a Gold por Run all no Git folder (ver o README). Daí em diante, o pipeline roda pelo Job.
