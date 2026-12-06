@@ -17,20 +17,24 @@ resources:
         - name: extrair
           default: "nao"
 
+      # JD8: sem repetição automática do serverless; uma falha tem de deixar o run vermelho. Nenhuma task tem max_retries.
       tasks:
         - task_key: bronze_selic_meta
+          disable_auto_optimization: true
           notebook_task:
             notebook_path: ./notebooks/bronze_ingestao.py
             base_parameters:
               serie: "selic_meta"
 
         - task_key: bronze_ipca
+          disable_auto_optimization: true
           notebook_task:
             notebook_path: ./notebooks/bronze_ingestao.py
             base_parameters:
               serie: "ipca"
 
         - task_key: silver_selic_meta
+          disable_auto_optimization: true
           depends_on:
             - task_key: bronze_selic_meta
           notebook_task:
@@ -41,6 +45,7 @@ resources:
         # As duas Silvers rodam em paralelo: o MERGE que não pode ter dois ao mesmo tempo é o da
         # mesma tabela, e cada Silver grava na sua (selic_meta e ipca).
         - task_key: silver_ipca
+          disable_auto_optimization: true
           depends_on:
             - task_key: bronze_ipca
           notebook_task:
@@ -49,6 +54,7 @@ resources:
               serie: "ipca"
 
         - task_key: gold
+          disable_auto_optimization: true
           depends_on:
             - task_key: silver_selic_meta
             - task_key: silver_ipca
