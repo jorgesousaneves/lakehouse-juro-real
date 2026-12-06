@@ -209,12 +209,14 @@ Vieram das suposições S1 a S7 da IA que implementou o `databricks.yml`; foram 
 - I1. Os parâmetros do Job ficam em `parameters` (nome e `default`, entre aspas). O `serie` fica em `base_parameters` de cada task de Bronze e de Silver; a Gold não tem `base_parameters`.
 - I2. Cada task usa `notebook_path` relativo ao arquivo (`./notebooks/...`), com a extensão (`.py` e `.sql`), e nenhuma declara computação (serverless).
 - I3. O Job leva `name: pipeline_juro_real` e `max_concurrent_runs: 1`, e **não** leva `schedule`, `trigger`, `email_notifications`, `timeout_seconds`, `max_retries`, `queue`, `tags`, `permissions` nem `run_as`. A spec não cita nenhum.
-- I4. Há dois comentários no YAML: o dos parâmetros do Job (valem para todas as tasks e vencem o da task, ficam entre aspas, `extrair` com `nao`) e o do paralelismo das Silvers (na task `silver_ipca`, como a JD2 pede).
+- I4. Há dois comentários no YAML (três, depois da JD8: ver I10): o dos parâmetros do Job (valem para todas as tasks e vencem o da task, ficam entre aspas, `extrair` com `nao`) e o do paralelismo das Silvers (na task `silver_ipca`, como a JD2 pede).
 - I5. O arquivo não tem `workspace.host`, `root_path`, `include`, nem `artifacts`. O `targets.dev` tem só `mode: development` e `default: true`.
 - I6. A ordem das tasks no arquivo é a da tabela da JD2 (a ordem não muda o grafo, que sai dos `depends_on`).
 - I7. **H3 conferida em 06/12/2026** com `databricks bundle validate -o json`: o `max_concurrent_runs` resolvido é **1**, embora o modo `development` traga o preset `jobs_max_concurrent_runs: 4`. O valor declarado vence. Nenhum `schedule`, `trigger`, `email_notifications`, cluster ou `environments` aparece no Job resolvido. O `notebook_path` resolvido não leva a extensão (é o caminho do notebook no workspace).
 - I8. **Medido na revisão, em 06/12/2026** (`databricks bundle validate -o json`, que não muda nada no workspace): o Job resolvido ganha do modo `development` o prefixo `[dev <usuário>]`, uma tag `dev`, `queue: enabled: true` e `edit_mode: UI_LOCKED`. Com a fila ligada, um 2º run pedido enquanto o 1º roda **espera na fila**, em vez de ser descartado; com `UI_LOCKED`, o Job não se edita pela interface, só pelo `databricks.yml`. Nenhuma task tem computação declarada, e as dependências e os parâmetros resolvidos são os da JD2.
+- I9. O campo `disable_auto_optimization: true` fica logo depois do `task_key`, em cada uma das 5 tasks (nível da task, e não do Job). A ordem das chaves não muda o Job resolvido.
+- I10. Entra um comentário no YAML, acima de `tasks:`, que cita a JD8 e diz que nenhuma task tem `max_retries`. A JD2 só pedia o comentário do paralelismo; este é o único acréscimo, porque a decisão (desligar a repetição) não é óbvia pelo nome do campo.
 
 ## Suposições da implementação (a revisar)
 
-(vazia: S1 a S7 viraram os Detalhes da implementação I1 a I7 em 06/12/2026)
+(vazia: S1 a S7 viraram I1 a I7, e S8 e S9, da JD8, viraram I9 e I10, em 06/12/2026; I8 foi medida na revisão)
