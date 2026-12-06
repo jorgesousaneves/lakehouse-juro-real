@@ -1,6 +1,6 @@
 # Spec da Gold: juro real (SGS do Banco Central)
 
-**Situação em 06/12/2026: completa, pronta para a implementação.** As decisões GD1 a GD11 foram tomadas uma por uma e medidas na Silver em 06/12/2026, pela CLI, com consultas só de leitura. As regras marcadas *herdado do CLAUDE.md* são as práticas da camada Gold, que valem sem rediscussão.
+**Situação em 06/12/2026: implementada (`notebooks/gold_juro_real.sql`) e provada pelas execuções 1 e 2 (ver "Execuções provadas").** As decisões GD1 a GD11 foram tomadas uma por uma e medidas na Silver em 06/12/2026, pela CLI, com consultas só de leitura. As regras marcadas *herdado do CLAUDE.md* são as práticas da camada Gold, que valem sem rediscussão.
 
 ## Estado inicial e stack
 
@@ -129,7 +129,7 @@
 
   **Decisão:** cada tabela é `CREATE OR REPLACE TABLE ... COMMENT '...' AS SELECT` (os dados trocam de uma vez, como o curso pede), e logo depois os comentários de coluna entram por `ALTER TABLE ... ALTER COLUMN ... COMMENT`. **Custo aceito:** a cada execução, a tabela fica um instante sem comentário de coluna, e o histórico ganha as versões dos `ALTER`.
   - **Um `ALTER` por tabela, com todas as colunas** (medido em 06/12/2026, em `workspace.default`, tabela apagada depois): `ALTER TABLE t ALTER COLUMN x COMMENT 'coluna x', y COMMENT 'coluna y'` respondeu `OK`, e o `information_schema.columns` mostrou os dois comentários. Os textos são os da seção "Contrato".
-  - **Não medido, provado pelas execuções 1 e 2:** se o `CREATE OR REPLACE` apaga os comentários de coluna da execução anterior, e quantas versões o `ALTER` cria no `DESCRIBE HISTORY`. Nenhum dos dois muda o código: o `ALTER` roda em toda execução. O resultado fica declarado aqui depois da execução 2.
+  - **Provado pelas execuções 1 e 2 (06/12/2026):** cada execução cria **2 versões** em cada tabela, a `CREATE OR REPLACE TABLE AS SELECT` e uma `CHANGE COLUMNS` (o `ALTER` com todas as colunas é uma versão só). Depois da execução 2, os 13 comentários estão no catálogo, iguais ao Contrato. *Não observado:* se, entre o CTAS e o `ALTER`, os comentários da execução anterior somem; não muda o código, porque o `ALTER` roda em toda execução.
   - **Descartadas:** a tabela declarada com tipo e comentário mais um `INSERT` (fica vazia entre os dois comandos, e vazia de vez se o `INSERT` falhar); só o comentário da tabela (o consumo perde a unidade e a janela de cada coluna).
 
 ### GD9. Período: de jan/2015 ao último mês completo *(decidido em 06/12/2026)*
@@ -194,7 +194,7 @@ Comentário da tabela:
 | `juro_real_ano_pct` | DECIMAL(8,4) | Juro real do ano, em %, pela fórmula de Fisher, calculado antes de arredondar. |
 | `meses_juro_real_positivo` | INT | Quantos dos 12 meses do ano têm juro_real_positivo = true em juro_real_mensal. Cada mês olha os 12 meses anteriores, então conta também a Selic e o IPCA do ano anterior. De 0 a 12. |
 
-- **Comentários de coluna:** o CLAUDE.md só exige o comentário da tabela na Gold, com o grão na primeira frase. Os comentários de coluna foram **acrescentados na montagem desta spec** e aceitos pelo usuário em 06/12/2026, porque o consumo lê a Gold e precisa da unidade e da janela de cada número. Critério de aceite: no catálogo, nenhuma coluna das duas tabelas sem comentário. **Conferido uma vez, pela CLI em somente leitura, depois da execução 1** (P7 da implementação, decidido em 06/12/2026), com a consulta no `information_schema.columns` e o resultado anotados aqui. Não é conferência do notebook: os comentários são texto fixo nos `ALTER` da GD8, e um `ALTER` que falha deixa a execução vermelha. **Limite:** uma coluna que ficou sem o seu `ALTER` no código não deixa nada vermelho; quem pega é a conferência pela CLI depois da execução 1, e depois de cada mudança nas colunas.
+- **Comentários de coluna:** o CLAUDE.md só exige o comentário da tabela na Gold, com o grão na primeira frase. Os comentários de coluna foram **acrescentados na montagem desta spec** e aceitos pelo usuário em 06/12/2026, porque o consumo lê a Gold e precisa da unidade e da janela de cada número. Critério de aceite: no catálogo, nenhuma coluna das duas tabelas sem comentário. **Conferido uma vez, pela CLI em somente leitura, depois da execução 1** (P7 da implementação, decidido em 06/12/2026), com a consulta no `information_schema.columns` e o resultado anotados aqui. **Resultado (06/12/2026, depois da execução 1 e de novo depois da execução 2):** as 11 colunas e as 2 tabelas têm comentário, e os 13 textos são iguais, letra por letra, aos desta seção; os tipos são os do Contrato. Não é conferência do notebook: os comentários são texto fixo nos `ALTER` da GD8, e um `ALTER` que falha deixa a execução vermelha. **Limite:** uma coluna que ficou sem o seu `ALTER` no código não deixa nada vermelho; quem pega é a conferência pela CLI depois da execução 1, e depois de cada mudança nas colunas.
 
 ### Detalhes da implementação *(06/12/2026)*
 
@@ -225,7 +225,7 @@ A Gold é **recriada** a cada execução (`CREATE OR REPLACE TABLE`): é pequena
 
 | Situação | O que acontece | Critério de aceite |
 |---|---|---|
-| Nada mudou | as duas tabelas são recriadas com o mesmo conteúdo | 132 e 11 linhas, 110 positivos, GC1–GC6 OK; uma versão nova `CREATE OR REPLACE TABLE AS SELECT` no `DESCRIBE HISTORY` de cada tabela, seguida da(s) versão(ões) do `ALTER` (quantas, a declarar depois da execução 2, GD8) |
+| Nada mudou | as duas tabelas são recriadas com o mesmo conteúdo | 132 e 11 linhas, 110 positivos, GC1–GC6 OK; uma versão nova `CREATE OR REPLACE TABLE AS SELECT` no `DESCRIBE HISTORY` de cada tabela, seguida de uma `CHANGE COLUMNS` (2 versões por execução, medido em 06/12/2026, GD8) |
 | A Silver ganhou um ano (por exemplo, 2026) | o último mês completo avança sozinho (GD9) | 144 e 12 linhas, GC1–GC6 OK, sem mudar o SQL |
 | A Silver revisou um valor | a Gold recriada já traz o valor novo | GC1–GC6 OK |
 | A execução anterior falhou entre as duas tabelas | a mensal é nova e a anual, velha | a nova execução recria as duas: GC1–GC6 OK. Enquanto isso, a GC3 e a GC4 da execução que falhou ficariam vermelhas se a Silver tivesse mudado |
@@ -233,6 +233,13 @@ A Gold é **recriada** a cada execução (`CREATE OR REPLACE TABLE`): é pequena
 | Uma tabela da Gold foi apagada | o `CREATE OR REPLACE` recria | igual a "nada mudou" |
 | A Silver está vazia ou não existe | a pré-condição para antes de criar o schema | execução vermelha; nada é criado nem recriado |
 | Duas execuções ao mesmo tempo | impedido pelo `max_concurrent_runs: 1` do Job (à mão, não rode duas) | uma só execução por vez |
+
+### Execuções provadas *(06/12/2026, Run all no Git folder, serverless)*
+
+| Execução | O que aconteceu | Lido no banco pela CLI, só leitura |
+|---|---|---|
+| 1 (10:57, horário de Brasília) | primeira criação do schema e das tabelas; a última célula mostrou a linha `OK:` | mensal 132 linhas, 110 positivas, 0 com `tem_valor_fora_da_faixa`; anual 11 linhas, soma de `meses_juro_real_positivo` 110; tipos e 13 comentários iguais ao Contrato; histórico da mensal: versão 0 `CREATE OR REPLACE TABLE AS SELECT`, versão 1 `CHANGE COLUMNS` |
+| 2 (11:01, nada mudou) | as duas tabelas recriadas | mesmas contagens; o conteúdo da mensal é igual ao da versão 0 (`EXCEPT` nos dois sentidos: 0 linhas); histórico da mensal: versões 2 `CREATE OR REPLACE TABLE AS SELECT` e 3 `CHANGE COLUMNS`; os 13 comentários continuam iguais ao Contrato |
 
 ## Como a execução termina
 
@@ -290,7 +297,7 @@ Exemplo completo:
 ## Suposições da spec
 
 - O IPCA de cada ano bate com o IPCA anual do IBGE (gabarito externo, não medido aqui).
-- O `CREATE OR REPLACE` pode apagar os comentários de coluna da execução anterior, e o número de versões que o `ALTER` cria não foi medido (GD8; provados pelas execuções 1 e 2).
+- Não se observou se, entre o CTAS e o `ALTER`, os comentários da execução anterior somem por um instante (GD8); o `ALTER` roda em toda execução.
 
 ## Fica para a spec do consumo (dashboard)
 
