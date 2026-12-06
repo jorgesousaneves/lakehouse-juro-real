@@ -1,0 +1,61 @@
+bundle:
+  name: lakehouse-juro-real
+
+resources:
+  jobs:
+    pipeline_juro_real:
+      name: pipeline_juro_real
+      max_concurrent_runs: 1
+
+      # Valem para todas as tasks e vencem um parâmetro da task com o mesmo nome (JD2).
+      # Ficam entre aspas (o valor chega como texto); `extrair` é "nao" aqui e "sim" no widget.
+      parameters:
+        - name: ano_inicio
+          default: "2014"
+        - name: ano_fim
+          default: "2025"
+        - name: extrair
+          default: "nao"
+
+      tasks:
+        - task_key: bronze_selic_meta
+          notebook_task:
+            notebook_path: ./notebooks/bronze_ingestao.py
+            base_parameters:
+              serie: "selic_meta"
+
+        - task_key: bronze_ipca
+          notebook_task:
+            notebook_path: ./notebooks/bronze_ingestao.py
+            base_parameters:
+              serie: "ipca"
+
+        - task_key: silver_selic_meta
+          depends_on:
+            - task_key: bronze_selic_meta
+          notebook_task:
+            notebook_path: ./notebooks/silver_refino.py
+            base_parameters:
+              serie: "selic_meta"
+
+        # As duas Silvers rodam em paralelo: o MERGE que não pode ter dois ao mesmo tempo é o da
+        # mesma tabela, e cada Silver grava na sua (selic_meta e ipca).
+        - task_key: silver_ipca
+          depends_on:
+            - task_key: bronze_ipca
+          notebook_task:
+            notebook_path: ./notebooks/silver_refino.py
+            base_parameters:
+              serie: "ipca"
+
+        - task_key: gold
+          depends_on:
+            - task_key: silver_selic_meta
+            - task_key: silver_ipca
+          notebook_task:
+            notebook_path: ./notebooks/gold_juro_real.sql
+
+targets:
+  dev:
+    mode: development
+    default: true
