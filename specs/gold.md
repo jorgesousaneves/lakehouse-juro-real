@@ -100,7 +100,7 @@
 - **Regra:** cada linha da anual traz, para o ano A: a Selic e o IPCA acumulados de janeiro a dezembro de A, o juro real do ano (Fisher), e quantos dos 12 meses de A têm `juro_real_positivo = true` na mensal.
 - **Por definição**, a janela de janeiro a dezembro é a janela de 12 meses de dezembro. Por isso a linha do ano é igual à linha de dezembro da mensal (GC3).
 - **Atenção na leitura:** `meses_juro_real_positivo` conta meses cuja janela de 12 meses olha para trás, até o ano anterior. Não é "meses do ano em que a Selic do mês ganhou do IPCA do mês". Isso vai no comentário da coluna.
-- **Critério de aceite:** a soma de `meses_juro_real_positivo` = a contagem de `juro_real_positivo` na mensal, nos anos da anual (GC4): **110** em 06/12/2026.
+- **Critério de aceite:** em cada ano, `meses_juro_real_positivo` = a contagem de `juro_real_positivo` na mensal naquele ano (GC4); a soma dá **110** em 06/12/2026.
 
 ### GD7. A marca da R4 aparece na mensal *(decidido em 06/12/2026)*
 - **Regra:** a coluna `tem_valor_fora_da_faixa` (BOOLEAN) é true quando algum dia da Selic ou algum mês do IPCA da janela tem `fora_da_faixa_medida = true` na Silver. A Gold **não filtra**: só mostra.
@@ -153,7 +153,7 @@
 | GC1 | a mensal tem pelo menos 1 linha e uma linha por mês (linhas = meses distintos) = os meses do IPCA na Silver de jan/2015 ao último mês completo; a anual tem pelo menos 1 linha e uma por ano = os anos com dezembro na mensal. **A soma contra a Silver (requisito 6):** somando as linhas da anual, os meses cobertos (12 por ano) = os meses do IPCA na Silver nesses anos, e os dias cobertos (os dias do calendário de cada ano) = os dias da Selic na Silver nesses anos | Gold vazia, mês perdido ou repetido, período errado, ano incompleto na Silver |
 | GC2 | para cada mês da mensal, recalculado da Silver: 12 meses de IPCA entre M − 11 e M, e dias da Selic na janela = dias do calendário da janela | janela incompleta, buraco na Silver |
 | GC3 | cada linha da anual = a linha de dezembro do mesmo ano na mensal, nas três taxas, exato | a anual calculada por outra regra ou desatualizada |
-| GC4 | a soma de `meses_juro_real_positivo` da anual = a contagem de `juro_real_positivo` na mensal nos mesmos anos, e cada ano tem de 0 a 12 | contagem errada na anual |
+| GC4 | **em cada ano** da anual, `meses_juro_real_positivo` = a contagem de `juro_real_positivo` na mensal naquele ano, e cada ano tem de 0 a 12 | contagem errada na anual, mesmo quando dois erros se compensam no total |
 | GC5 | para **cada mês** da mensal, a Selic e o IPCA recalculados direto da Silver por outro caminho (uma subconsulta por mês sobre os dias e os meses da janela, sem a view `calculo_mensal` e sem função de janela), o juro real de Fisher com eles e o `juro_real_positivo` desse juro arredondado = os da mensal, exato depois do arredondamento da GD5. A anual fica coberta pela GC3, que a amarra a dezembro | erro de fórmula ou de janela na view, em qualquer mês; sinal errado |
 | GC6 | `tem_valor_fora_da_faixa` recalculado da Silver = o da mensal, em todas as linhas | marca perdida |
 
@@ -161,6 +161,8 @@
 - **A GC5 passou dos 11 anos para os 132 meses** (P2 da implementação, decidido em 06/12/2026): recalculando só os anos, um erro de janela de janeiro a novembro passava sem nenhuma conferência vermelha.
 - **Medido em 06/12/2026 para a GC5:** recalculando cada mês por uma subconsulta direto na Silver, contra a soma por função de janela sobre os totais do mês, **0 de 132 meses diferem** depois do arredondamento a 4 casas (Selic, IPCA e juro real); a maior diferença antes de arredondar foi de 1,3 × 10⁻¹³ p.p. no juro real. Antes, por `GROUP BY` ano: 0 de 11 anos diferiam.
 - **Limite da GC5:** a soma em outra ordem pode, num mês novo, cair exatamente na fronteira de um arredondamento e diferir na 4ª casa. Se a GC5 ficar vermelha só por 0,0001, a IA ou o usuário param e voltam a esta spec (uma tolerância de 0,0001 vira uma exceção declarada), em vez de ajustar a conferência na hora.
+- **A GC4 passou do total para ano a ano** (decidido em 06/12/2026, na revisão do notebook): medido em 06/12/2026, numa cópia da anual com 2020 = 10 (o certo é 9) e 2022 = 4 (o certo é 5), a GC4 pelo total (110 = 110) e as outras cinco passaram. A soma contra a Silver continua na GC1.
+- **Quebras provadas em 06/12/2026, na revisão** (o SQL das células do notebook, com as tabelas da Gold trocadas por CTEs sobre a Silver, só leitura): sobre o dado certo, 0 falhas; numa cópia com a mensal ganhando 01/2026, a Selic de 05/2022 + 0,0001, a marca de 01/2016 em true, o IPCA da anual 2023 − 0,0001 e 2022 com 4 meses positivos, as seis conferências ficaram vermelhas, cada uma com a sua parte.
 - **Correção de uma falha:** achar a causa (na Silver ou no SQL) e rodar de novo. A Gold é recriada inteira a cada execução, e não tem memória à parte.
 
 #### Contrato
@@ -194,6 +196,29 @@ Comentário da tabela:
 
 - **Comentários de coluna:** o CLAUDE.md só exige o comentário da tabela na Gold, com o grão na primeira frase. Os comentários de coluna foram **acrescentados na montagem desta spec** e aceitos pelo usuário em 06/12/2026, porque o consumo lê a Gold e precisa da unidade e da janela de cada número. Critério de aceite: no catálogo, nenhuma coluna das duas tabelas sem comentário. **Conferido uma vez, pela CLI em somente leitura, depois da execução 1** (P7 da implementação, decidido em 06/12/2026), com a consulta no `information_schema.columns` e o resultado anotados aqui. Não é conferência do notebook: os comentários são texto fixo nos `ALTER` da GD8, e um `ALTER` que falha deixa a execução vermelha. **Limite:** uma coluna que ficou sem o seu `ALTER` no código não deixa nada vermelho; quem pega é a conferência pela CLI depois da execução 1, e depois de cada mudança nas colunas.
 
+### Detalhes da implementação *(06/12/2026)*
+
+Vieram das suposições S1 a S18 da IA que implementou o notebook; foram lidas contra o código na revisão e viraram texto da spec (decidido pelo usuário em 06/12/2026). I11 foi ajustada para a GC4 ano a ano.
+
+- I1. A view `calculo_mensal` (célula do passo 5) já guarda as colunas finais, em `DECIMAL(8,4)`; o Fisher é calculado dentro dela, a partir dos fatores `double` sem arredondar.
+- I2. A composição usa `exp(sum(ln(1 + taxa_aa/100) / dias do ano))` e o IPCA usa `exp(sum(ln(1 + variacao_mensal/100)))`, com o valor em `DOUBLE` (`CAST`). Os dias do ano saem de `dayofyear(make_date(ano, 12, 31))`. A GD5 cita `exp` e `ln`.
+- I3. `ano` e `meses_juro_real_positivo` levam `CAST ... AS INT`.
+- I4. A pré-condição e as conferências são `SELECT raise_error(...) FROM (...) WHERE mensagem IS NOT NULL` (ou `<> ''`): quando passam, a tabela de resultado vem vazia. As partes ficam em `concat_ws(' | ', ...)`.
+- I5. A GC1 recalcula o último mês completo e os meses esperados direto da Silver (CTE `ultimo`), e não pela view. Ela compara contagens, como a spec descreve; não compara o conjunto dos meses.
+- I6. Uma instrução SQL por célula. Os passos 6 e 7 da GD8 são duas células cada (o `CREATE OR REPLACE TABLE` e o `ALTER TABLE`).
+- I7. Milhar com ponto: `translate(format_number(n, 0), ',', '.')`. Nas conferências, só na soma de dias da GC1 (o exemplo da spec mostra `4.017`); na linha final, em todos os números. Datas: `date_format(..., 'MM/yyyy')`.
+- I8. A anual é o `SELECT` das linhas de dezembro da view, com os meses positivos contados por `count(CASE WHEN juro_real_positivo THEN 1 END) OVER (PARTITION BY year(mes))`. Sem `ELSE`, para só contar o `true`.
+- I9. A view usa `LEFT JOIN` nas janelas: um mês sem dias ou sem meses na janela continua na view, com valor nulo, e a GC2 fica vermelha. Com `JOIN`, o mês sumiria em silêncio.
+- I10. Toda conferência é null-safe (`<=>`), e as mensagens usam `concat_ws('', ...)`: um `concat` com um nulo daria nulo e esconderia a falha.
+- I11. Mensagens que a spec não exemplifica: a GC1 acrescenta ` (N meses distintos)` ou ` (N anos distintos)` quando há repetição; as quatro partes da GC1 (mensal, anual, soma de meses, soma de dias) são separadas por ` | ` dentro da parte da GC1; a GC3 mostra `anual x mensal` (ou `ausente`); a GC5 mostra `mensal x recalculada`; a GC4 mostra `GC4 anual A: N meses positivos x M na mensal` e, fora da faixa, `GC4 ano A com N meses (esperado de 0 a 12)`; a GC6 escreve sempre `meses`.
+- I12. O "primeiro caso" é o menor mês (GC2, GC5) ou o menor ano (GC3, GC4), por `min_by`. O `N` de "N falha(s)" conta as conferências cuja parte não é nula.
+- I13. A GC2 usa o número 12 (a janela de 12 meses é a definição da GD2, e não um número medido) e o calendário calculado por `datediff`.
+- I14. A GC2 e a GC6 contam por `LEFT JOIN` + `GROUP BY` (e não por subconsulta correlacionada com `count`); a GC5 usa subconsultas correlacionadas por mês, como a GD11 manda, com os limites da janela (`ini` e `fim`) como colunas da consulta de fora.
+- I15. Os `CREATE OR REPLACE TABLE ... AS SELECT` levam `ORDER BY mes` e `ORDER BY ano`, só para a tabela sair em ordem.
+- I16. A view é criada com `CREATE OR REPLACE TEMPORARY VIEW`.
+- I17. As conferências leem as duas tabelas da Gold pelo nome completo, e a Silver pelo nome completo; nenhuma lê a view.
+- I18. A hipótese de a GD5 (`CAST(round(x, 4) AS DECIMAL(8,4))`) valer para a `round` sobre um `DOUBLE` de `exp`/`ln` vem da medição do exemplo; a execução 1 prova para os 132 meses.
+
 ## Rodar de novo
 
 A Gold é **recriada** a cada execução (`CREATE OR REPLACE TABLE`): é pequena e derivada (*herdado do CLAUDE.md*). A tabela nunca deixa de existir no meio da troca.
@@ -220,7 +245,7 @@ OK: juro_real.gold.juro_real_mensal com 132 meses (01/2015 a 12/2025), 110 com j
 - **O que mais aparece, declarado:**
   - a célula Markdown, formatada, no topo;
   - em cada `CREATE OR REPLACE TABLE ... AS SELECT`, uma tabela de resultado com as colunas `num_affected_rows` e `num_inserted_rows` e **0 linhas** ("No rows returned"); em cada `ALTER TABLE`, o texto `OK` (os dois medidos em 06/12/2026, em `workspace.default`);
-  - as células de pré-condição e de conferência não mostram nada quando passam (ou uma tabela vazia, conforme o Databricks).
+  - as células de pré-condição e de conferência, quando passam, mostram uma tabela com a coluna `erro` (tipo VOID) e 0 linhas (medido em 06/12/2026 no SQL warehouse, com o SQL da pré-condição).
 - **Critério de aceite:** a linha `OK: juro_real.gold` aparece uma vez só, na última célula, e só quando GC1 a GC6 passam. Numa execução vermelha, a última célula não roda.
 
 ## Mensagens de falha
@@ -238,7 +263,7 @@ Uma tabela que não existe aparece como o próprio erro do Spark (`TABLE_OR_VIEW
 - `GC1 anual 10 linhas, esperado 11 (anos com dezembro na mensal)`;
 - `GC1 soma da anual 131 meses x 132 meses do IPCA na Silver`, e `GC1 soma da anual 4.017 dias x 4.018 dias da Selic na Silver`;
 - `GC2 mensal 03/2020: 11 meses de IPCA na janela, esperado 12`;
-- `GC4 soma da anual 109 x mensal 110`;
+- `GC4 anual 2022: 4 meses positivos x 5 na mensal`;
 - `GC5 mensal 03/2022: selic 12.5378 x 12.5379 recalculada da Silver`.
 
 Exemplo completo:
@@ -281,4 +306,4 @@ Exemplo completo:
 
 ## Suposições da implementação (a revisar)
 
-(vazia)
+(vazia: S1 a S18 viraram os Detalhes da implementação I1 a I18 em 06/12/2026)
