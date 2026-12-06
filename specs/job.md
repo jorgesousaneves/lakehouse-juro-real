@@ -1,6 +1,6 @@
 # Spec do Job: o pipeline inteiro num bundle
 
-**Situação em 06/12/2026: completa, pronta para a implementação.** As decisões JD1 e JD3 a JD7 foram tomadas uma por uma em 06/12/2026; a JD2 junta o que as specs das camadas já decidiram. As regras marcadas *herdado* vêm das specs das camadas (seção "Fica para a spec do Job" de `specs/bronze.md`, `specs/silver.md` e `specs/gold.md`) ou do CLAUDE.md, e valem sem rediscussão.
+**Situação em 06/12/2026: implementada (`databricks.yml`) e provada em três runs; a JD8, decidida depois do run de prova, falta implementar.** As decisões JD1 e JD3 a JD8 foram tomadas uma por uma em 06/12/2026; a JD2 junta o que as specs das camadas já decidiram. As regras marcadas *herdado* vêm das specs das camadas (seção "Fica para a spec do Job" de `specs/bronze.md`, `specs/silver.md` e `specs/gold.md`) ou do CLAUDE.md, e valem sem rediscussão.
 
 ## Estado inicial e stack
 
@@ -119,6 +119,16 @@
 - **Limite:** não prova o Job construindo tudo do zero, a partir da landing. Isso já foi provado camada a camada, por `%run`; um run do zero seria destrutivo (apaga as tabelas, os checkpoints e o histórico do Change Data Feed da Silver).
 - **Descartado:** um 3º run do zero, pelo custo acima.
 
+### JD8. Uma falha é uma falha: sem retry automático *(decidido em 06/12/2026, depois do run de prova)*
+- **Regra:** as 5 tasks levam `disable_auto_optimization: true`. Nenhuma declara `max_retries`: no 1º run de prova, o Job resolvido não tinha `max_retries`, e a única repetição veio da auto-otimização (a referência da API dá 0 como padrão, mas essa parte não foi lida literalmente; o novo run de prova confirma).
+- **Motivo:** no run de prova, a auto-otimização do serverless, ligada por padrão, repetiu cada Bronze uma vez (`attempt_number` 0 e 1) sem nenhum retry no YAML. Uma 2ª tentativa pode esconder uma falha: se a V3 da Silver (inseridas e atualizadas = as esperadas) falhar depois do `MERGE`, a 2ª tentativa calcula de novo o esperado (0 e 0), acha 0 e 0, e o run termina verde. O CLAUDE.md pede que uma conferência que falha deixe a execução vermelha. A Bronze já tem retry próprio para erro passageiro da API (com espera que dobra).
+- **Medido em 06/12/2026:** o campo existe no schema do bundle desta CLI (`databricks bundle schema`: `disable_auto_optimization`, "An option to disable auto optimization in serverless", GA).
+- **Critério de aceite:**
+  - no `databricks bundle validate -o json`, as 5 tasks com `disable_auto_optimization: true`;
+  - um novo run de prova (`--params ano_fim=2024`) termina vermelho como o primeiro, mas com **uma tentativa só** em cada Bronze (só `attempt_number` 0).
+- **Limite:** sem a repetição, uma falha passageira da plataforma (e não do dado) também deixa o run vermelho; a correção é rodar o Job de novo, já que todas as camadas são idempotentes. A documentação não diz quantas vezes a auto-otimização repete; se o Databricks mudar o nome do campo, o `validate` acusa.
+- **Descartado:** manter o padrão do Databricks, que recomenda a auto-otimização para cargas que precisam rodar pelo menos uma vez; aqui, o que importa é que uma falha apareça.
+
 ## Rodar de novo
 
 | Situação | O que acontece | Critério de aceite |
@@ -132,9 +142,20 @@
 | Dois runs ao mesmo tempo | o `max_concurrent_runs: 1` não deixa o 2º começar por cima do 1º: com a fila ligada pelo modo `development` (I8), o 2º espera o 1º terminar | nunca dois runs ao mesmo tempo |
 | `databricks bundle destroy` | apaga o Job e os arquivos que o bundle enviou; as tabelas, os volumes e a landing ficam | o Job some de `databricks jobs list`; as contagens da JD7 não mudam |
 
+## Runs provados
+
+| Run | O que aconteceu | Lido pela CLI, só leitura |
+|---|---|---|
+| 1º (06/12/2026, 11:21 a 11:24, horário de Brasília; padrões do Job) | `TERMINATED SUCCESS`, as 5 tasks em `SUCCESS`. Em UTC: as duas Bronzes de 14:21:30 a 14:22:29, **em paralelo**; as duas Silvers de 14:22:29 a 14:23:23, **em paralelo**; a Gold de 14:23:23 a 14:23:58. **H1 e H2 provadas:** a Gold (`.sql`) rodou no serverless, e a Gold e as Silvers receberam os parâmetros do Job que não leem, sem erro | contagens iguais às de antes: Bronze 4.383 e 144, Silver 4.383 e 144, Gold 132 (110 positivos) e 11. A Bronze não foi escrita. Cada Silver ganhou a versão 3, `MERGE` (14:23:02 e 14:23:03 UTC), e o registro de mudanças das duas desde 14:21 tem **0 linhas**. A Gold foi recriada (14:23:41 e 14:23:46 UTC) |
+| 2º (06/12/2026, 11:35 a 11:38; padrões do Job) | `SUCCESS`, as 5 tasks em `SUCCESS`, com o mesmo paralelismo (Bronzes de 14:35:56 a 14:36:54, Silvers de 14:36:55 a 14:37:47, Gold de 14:37:47 a 14:38:21 UTC) | contagens iguais: Bronze 4.383 e 144, Silver 4.383 e 144, Gold 132 (110) e 11; registro de mudanças das duas Silvers desde 14:21 UTC: **0 linhas** |
+| de prova (06/12/2026, 11:40; `--params ano_fim=2024`) | `FAILED`, como esperado: as duas Bronzes vermelhas com `Exception: landing não está pronta para a Bronze (pasta: /Volumes/juro_real/bronze/landing/sgs/<serie>): ano fora do período 2014–2024: ano=2025/dados.json`; as Silvers e a Gold em `UPSTREAM_FAILED`, sem rodar. **O parâmetro do Job chegou ao notebook e venceu o widget** | contagens iguais às de antes; nada gravado |
+
+- **Achado no run de prova: a plataforma tentou cada Bronze duas vezes** (`attempt_number` 0 e 1, de 14:40:23 a 14:40:43 e de 14:40:46 a 14:40:57 UTC), sem nenhum `max_retries` no `databricks.yml`. A documentação ([run-serverless-jobs](https://docs.databricks.com/aws/en/jobs/run-serverless-jobs), lida em 06/12/2026) diz que a auto-otimização do serverless "retries failed tasks", ligada por padrão, e que se desliga por task para cargas que devem rodar no máximo uma vez. Não diz quantas vezes. Decidido: JD8.
+- **Achado no 1º run:** o `last_altered` do `information_schema.tables` não serve para saber se uma tabela ganhou versão. Depois do run, ele mostrava a `silver.selic_meta` alterada em 05/12/2026 às 20:12 UTC, um horário que nem é de uma versão dela, enquanto o `DESCRIBE HISTORY` mostrava a versão 3 às 14:23:03. Quem prova a versão é o `DESCRIBE HISTORY`; quem prova que nada mudou é o registro de mudanças (`table_changes`).
+
 ## Como a execução termina
 
-- **Sucesso:** o `bundle run` acompanha o run no terminal até o fim e termina sem erro, com as 5 tasks em `SUCCESS` e o link do run. Cada task mostra a saída do seu notebook (as linhas `OK:` da JD7), que se abre pelo link. *O formato exato da saída do `bundle run` no terminal não foi medido; o do 1º run fica declarado aqui depois.*
+- **Sucesso:** o `bundle run` acompanha o run no terminal até o fim e termina sem erro, com as 5 tasks em `SUCCESS` e o link do run. Cada task mostra a saída do seu notebook (as linhas `OK:` da JD7), que se abre pelo link. **Medido no 1º run (06/12/2026):** o terminal mostra `Run URL: ...`, uma linha `RUNNING` com a hora, uma linha `TERMINATED SUCCESS` com a hora, e um bloco `Output:` com um título `Task <nome>:` vazio para cada task. O vazio é esperado: o terminal só mostra o valor de `dbutils.notebook.exit`, que os notebooks não usam. As linhas `OK:` ficam na página do run.
 - **Falha:** a task que falhou termina vermelha, com a mensagem do próprio notebook (o esperado e o achado, como cada spec de camada define), e as tasks que dependem dela não rodam. O `bundle run` termina com erro.
 - **Critério de aceite:** o sucesso só vale com as contagens da JD7 lidas no banco depois do run.
 
@@ -175,9 +196,7 @@ databricks bundle run pipeline_juro_real --params ano_fim=2024
 
 ## Suposições da spec
 
-- H1 e H2 da JD6, provadas pelo 1º run; H3, pelo `validate -o json`.
-- As duas Bronzes e as duas Silvers rodando em paralelo, pelo Job, ainda não foram executadas; o 1º run prova.
-- O formato da saída do `bundle run` no terminal não foi medido.
+- Nenhuma em aberto: H1 e H2 foram provadas pelo 1º run, H3 pelo `validate -o json`, o paralelismo e o formato da saída do terminal pelo 1º run (ver "Runs provados").
 
 ## Fica para a spec do consumo (dashboard)
 
