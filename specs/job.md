@@ -56,7 +56,7 @@
 ### JD1. Nomes *(decidido em 06/12/2026)*
 - **Regra:** os nomes da seção "Nomes". Cada task leva a camada e o valor de `serie` que ela roda.
 - **Motivo:** no grafo do run, o nome da task já diz qual série cada uma carrega. É o padrão do curso (`pipeline_<assunto>`, `<camada>_<fonte>`).
-- **Critério de aceite:** no `bundle summary`, um Job `pipeline_juro_real` com as 5 tasks desses nomes.
+- **Critério de aceite:** no `databricks bundle summary -o json`, um Job `pipeline_juro_real` com as 5 tasks desses nomes (P2 da implementação, decidido em 06/12/2026: o resumo em texto pode mostrar só o Job e o link).
 - **Descartados:** nomes curtos (`bronze_selic`), que deixam o nome da task diferente do valor de `serie`.
 
 ### JD2. Tasks, ordem e parâmetros *(herdado das specs das camadas)*
@@ -97,7 +97,8 @@
 - **Regra:** a task `gold` é uma task de notebook sem computação declarada, como as outras quatro.
 - **Hipóteses, provadas pelo 1º run:**
   - **H1:** um notebook só de SQL (`.sql`, formato source) roda no serverless de Jobs. A documentação não proíbe nem confirma com essas palavras;
-  - **H2:** o notebook da Gold, que não tem widget, aceita os três parâmetros do Job (`ano_inicio`, `ano_fim`, `extrair`) sem ler nenhum e sem erro. O curso afirma isso para notebooks Python; para SQL, não está medido.
+  - **H2:** um notebook aceita os parâmetros do Job que não lê, sem erro: a Gold, que não tem widget, e as duas Silvers, que só leem `serie`, recebem `ano_inicio`, `ano_fim` e `extrair`. O curso afirma isso para notebooks Python; para SQL, não está medido;
+  - **H3:** no modo `development`, o `max_concurrent_runs: 1` declarado continua 1. A IA que implementa lê o valor resolvido no `databricks bundle validate -o json`; se vier diferente de 1, ela para e avisa.
 - **Se H1 ou H2 falhar:** a IA ou o usuário param, e a decisão volta para esta spec. O plano B já medido: um SQL warehouse achado **pelo nome**, numa variável do bundle com `lookup`, para não pôr o ID no repositório. Medido em 06/12/2026: o workspace tem um warehouse, `Serverless Starter Warehouse`.
 - **Descartado:** o warehouse desde já, que dá à Gold um caminho diferente das outras tasks sem saber se é preciso.
 
@@ -110,6 +111,10 @@
   - na saída da Gold, a linha `OK: juro_real.gold.juro_real_mensal com 132 meses (01/2015 a 12/2025), 110 com juro real positivo; juro_real.gold.juro_real_anual com 11 anos (2015 a 2025); GC1 a GC6 conferidas`;
   - lido no banco depois do 2º run, só leitura: Bronze 4.383 e 144, Silver 4.383 e 144, Gold 132 (110 positivos) e 11. Os números saem de `count(*)`, nunca da tela;
   - no histórico (`DESCRIBE HISTORY`): a Bronze não ganha versão; cada Silver ganha uma versão `MERGE` por run, com 0 e 0; cada tabela da Gold ganha 2 versões por run (`CREATE OR REPLACE TABLE AS SELECT` e `CHANGE COLUMNS`).
+- **Run de prova dos parâmetros (P1 da implementação, decidido em 06/12/2026):** depois dos dois runs verdes, um 3º run com `--params ano_fim=2024`. **Motivo:** se o nome `ano_inicio` ou `ano_fim` estiver errado no YAML, o notebook cai no padrão do widget (2014 e 2025, iguais aos valores do Job), e os dois runs verdes passam sem aviso. **Critério de aceite:**
+  - as duas tasks de Bronze terminam vermelhas na pré-condição, com `ano fora do período 2014–2024: ano=2025/dados.json` (a mensagem da B5, lida no código em 06/12/2026), e as Silvers e a Gold não rodam;
+  - nada é gravado: as contagens da JD7 não mudam, e a Bronze não ganha versão;
+  - o print para o formulário é o de um run verde, e não deste.
 - **Motivo:** atende o requisito 8 (uma execução completa com sucesso) e mostra que o pipeline inteiro é idempotente pelo Job. O print do grafo do run com as 5 tasks verdes vai para o formulário.
 - **Limite:** não prova o Job construindo tudo do zero, a partir da landing. Isso já foi provado camada a camada, por `%run`; um run do zero seria destrutivo (apaga as tabelas, os checkpoints e o histórico do Change Data Feed da Silver).
 - **Descartado:** um 3º run do zero, pelo custo acima.
@@ -138,9 +143,9 @@
 - A IA que implementa:
   - não acrescenta requisito e pergunta se algo estiver ambíguo;
   - escreve as suposições no fim desta spec;
-  - não roda `deploy`, `run` nem `destroy` (pode rodar `databricks bundle validate`, que não muda nada no workspace, e mostrar a saída);
+  - não roda `deploy`, `run` nem `destroy` (pode rodar `databricks bundle validate`, que não muda nada no workspace, e mostrar a saída com o endereço do workspace e o usuário trocados por `<workspace>` e `<usuário>`: P3 da implementação, decidido em 06/12/2026);
   - entrega os comandos que o usuário roda: `validate`, `deploy`, um run e um 2º run seguido.
-- Quando um critério de aceite não pega o erro que deveria pegar, ela para e avisa. O mesmo vale para as hipóteses H1 e H2 da JD6.
+- Quando um critério de aceite não pega o erro que deveria pegar, ela para e avisa. O mesmo vale para as hipóteses H1, H2 e H3 da JD6.
 - **Artefatos, na ordem:**
   1. `databricks.yml`, na raiz. É o único artefato da sessão de implementação, sem commit: o usuário lê o diff e faz o commit;
   2. depois dos dois runs, a seção do Job no `README.md` (como rodar pelo Job, o grafo, os parâmetros e onde mora cada um) e no `ARQUITETURA.md` (a seção "Execução").
@@ -160,11 +165,17 @@ databricks bundle deploy
 databricks bundle run pipeline_juro_real
 ```
 
-  Depois do 1º run, o mesmo `bundle run` de novo. Depois do deploy: commit, push e Pull no Git folder.
+  Depois do 1º run, o mesmo `bundle run` de novo. Depois dos dois runs verdes, o run de prova da JD7, que deve terminar vermelho:
+
+```bash
+databricks bundle run pipeline_juro_real --params ano_fim=2024
+```
+
+  Depois do deploy: commit, push e Pull no Git folder.
 
 ## Suposições da spec
 
-- H1 e H2 da JD6, provadas pelo 1º run.
+- H1 e H2 da JD6, provadas pelo 1º run; H3, pelo `validate -o json`.
 - As duas Bronzes e as duas Silvers rodando em paralelo, pelo Job, ainda não foram executadas; o 1º run prova.
 - O formato da saída do `bundle run` no terminal não foi medido.
 
