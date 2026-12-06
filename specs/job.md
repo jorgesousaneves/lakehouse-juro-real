@@ -129,7 +129,7 @@
 | Um arquivo da landing foi regravado com o mesmo nome | o Auto Loader não relê; a C1 da Bronze fica vermelha (`specs/bronze.md`) | o run termina vermelho na task da Bronze, e as que dependem dela não rodam |
 | O run anterior falhou no meio | rodar o Job inteiro de novo: cada camada é idempotente | as 5 tasks `SUCCESS`, com as contagens da JD7 |
 | A memória do processo (checkpoint) foi apagada | é o caso de recomeçar a Bronze, descrito em `specs/bronze.md`; o Job não faz isso sozinho | — |
-| Dois runs ao mesmo tempo | o `max_concurrent_runs: 1` não deixa o 2º começar por cima do 1º | nunca dois runs da mesma task ao mesmo tempo |
+| Dois runs ao mesmo tempo | o `max_concurrent_runs: 1` não deixa o 2º começar por cima do 1º: com a fila ligada pelo modo `development` (I8), o 2º espera o 1º terminar | nunca dois runs ao mesmo tempo |
 | `databricks bundle destroy` | apaga o Job e os arquivos que o bundle enviou; as tabelas, os volumes e a landing ficam | o Job some de `databricks jobs list`; as contagens da JD7 não mudam |
 
 ## Como a execução termina
@@ -183,6 +183,19 @@ databricks bundle run pipeline_juro_real --params ano_fim=2024
 
 - A tela lê só a Gold, e não roda o Job.
 
+## Detalhes da implementação *(06/12/2026)*
+
+Vieram das suposições S1 a S7 da IA que implementou o `databricks.yml`; foram lidas contra o arquivo e a configuração resolvida na revisão e viraram texto da spec, como nas outras camadas. I8 foi medida na revisão.
+
+- I1. Os parâmetros do Job ficam em `parameters` (nome e `default`, entre aspas). O `serie` fica em `base_parameters` de cada task de Bronze e de Silver; a Gold não tem `base_parameters`.
+- I2. Cada task usa `notebook_path` relativo ao arquivo (`./notebooks/...`), com a extensão (`.py` e `.sql`), e nenhuma declara computação (serverless).
+- I3. O Job leva `name: pipeline_juro_real` e `max_concurrent_runs: 1`, e **não** leva `schedule`, `trigger`, `email_notifications`, `timeout_seconds`, `max_retries`, `queue`, `tags`, `permissions` nem `run_as`. A spec não cita nenhum.
+- I4. Há dois comentários no YAML: o dos parâmetros do Job (valem para todas as tasks e vencem o da task, ficam entre aspas, `extrair` com `nao`) e o do paralelismo das Silvers (na task `silver_ipca`, como a JD2 pede).
+- I5. O arquivo não tem `workspace.host`, `root_path`, `include`, nem `artifacts`. O `targets.dev` tem só `mode: development` e `default: true`.
+- I6. A ordem das tasks no arquivo é a da tabela da JD2 (a ordem não muda o grafo, que sai dos `depends_on`).
+- I7. **H3 conferida em 06/12/2026** com `databricks bundle validate -o json`: o `max_concurrent_runs` resolvido é **1**, embora o modo `development` traga o preset `jobs_max_concurrent_runs: 4`. O valor declarado vence. Nenhum `schedule`, `trigger`, `email_notifications`, cluster ou `environments` aparece no Job resolvido. O `notebook_path` resolvido não leva a extensão (é o caminho do notebook no workspace).
+- I8. **Medido na revisão, em 06/12/2026** (`databricks bundle validate -o json`, que não muda nada no workspace): o Job resolvido ganha do modo `development` o prefixo `[dev <usuário>]`, uma tag `dev`, `queue: enabled: true` e `edit_mode: UI_LOCKED`. Com a fila ligada, um 2º run pedido enquanto o 1º roda **espera na fila**, em vez de ser descartado; com `UI_LOCKED`, o Job não se edita pela interface, só pelo `databricks.yml`. Nenhuma task tem computação declarada, e as dependências e os parâmetros resolvidos são os da JD2.
+
 ## Suposições da implementação (a revisar)
 
-(vazia)
+(vazia: S1 a S7 viraram os Detalhes da implementação I1 a I7 em 06/12/2026)
