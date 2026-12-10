@@ -8,6 +8,12 @@ Pipeline medalhão de juro real (Selic × IPCA, SGS do Banco Central) no Databri
 
 **Estado em 06/12/2026:** a extração, a Bronze, a Silver, a Gold e o Job no bundle (`databricks.yml`) estão prontos e provados no workspace.
 
+## Em uma tela
+
+- **Caminho:** API do SGS → landing (a resposta guardada byte a byte) → bronze (Auto Loader) → silver (contrato e `MERGE`) → gold (2 tabelas, uma por pergunta). Tudo roda num Job de 5 tasks, declarado no `databricks.yml`.
+- **Conferências:** cada camada confere o que gravou contra a camada de baixo, e o Job fica vermelho se algo não bater. Rodar duas vezes seguidas grava 0 linhas na bronze e mexe em 0 na silver.
+- **Siglas:** C1–C6 são as conferências da Bronze; R1–R4, as regras de qualidade da Silver; V1–V5, as conferências da Silver; G1–G2, as guardas da conversão; GC1–GC6, as conferências da Gold. As decisões (D, SV, GD, JD) estão nas specs.
+
 ## Fonte e licença
 
 | Série | Código SGS | O que é | Periodicidade | Licença |
@@ -321,6 +327,9 @@ A mensal tem 132 linhas (01/2015 a 12/2025), 110 com juro real positivo e 0 marc
 
 - **Revisão da fonte:** se o Banco Central revisar um valor de um ano já carregado, a revisão não entra sozinha. A C1 fica vermelha, e a correção é recomeçar a série do zero. Que a meta Selic e o IPCA de anos fechados não são revisados é uma hipótese, porque a API não guarda histórico.
 - **Só anos fechados:** o ano corrente é recusado, porque viria incompleto.
+- **Landing conferida pelo calendário:** o SGS não declara quantos registros tem, então o esperado é uma regra minha (365/366 dias na Selic, 12 meses no IPCA), e não um número da fonte.
+- **A Silver relê a Bronze inteira:** o `MERGE` grava só o que mudou, mas a leitura e a deduplicação reprocessam todos os anos a cada execução. O custo cresce com o tempo; o certo é ler só o que entrou desde a última carga.
+- **`extrair = sim` baixa todos os anos:** são 24 chamadas, quando só um ano novo muda. O certo é extrair só os anos ainda não carregados.
 - **Gravação não atômica na landing:** uma queda no meio deixa um arquivo truncado. As conferências pegam, mas o conserto é manual.
 - **Licença do IPCA:** não declarada no portal do Banco Central.
 - **A Silver não apaga:** uma data que some da Bronze (por exemplo, numa Bronze recomeçada com um período menor) fica na Silver. A V1 e a V2 ficam vermelhas, e a correção é recomeçar a Silver.
